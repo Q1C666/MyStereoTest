@@ -1,0 +1,17 @@
+%YAML:1.0
+---
+boardWidth: 6
+boardHeight: 4
+squareSizeM: 0.059999998658895493
+procWidth: 1400
+numDisp: 256
+blockSize: 5
+useWlsFilter: 0
+wlsLambda: 8000.
+wlsSigma: 1.5
+depthNearM: 0.5
+depthFarM: 10.
+maxCloudDepthM: 6.
+plyStride: 2
+testPairIndex: 1
+forceRecalibrate: 0

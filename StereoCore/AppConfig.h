@@ -1,0 +1,63 @@
+#pragma once
+// =====================================================================
+//  AppConfig.h —— 全局配置、匹配参数与文件路径工具
+// =====================================================================
+
+#pragma warning(disable : 26439 26495 6294 6201)
+#include <opencv2/core.hpp>
+
+#include <string>
+#include <vector>
+
+// 立体匹配算法参数（后续扩展新算法可在此追加参数字段）
+struct MatcherParams {
+    int numDisp      = 256;     // 视差搜索范围（必须是 16 的正整数倍）
+    int blockSize    = 5;       // 匹配窗口边长（必须是 >= 3 的奇数）
+    bool useWlsFilter = false;  // 是否启用 OpenCV ximgproc WLS 边缘引导去噪滤波
+    double wlsLambda = 8000.0;  // WLS 平滑正则强度
+    double wlsSigma  = 1.5;     // WLS 对原图边缘的颜色敏感度
+
+    bool operator==(const MatcherParams&) const = default;
+
+    // 规范化参数到 OpenCV 合法范围
+    void sanitize();
+};
+
+// 软件全局配置（支持默认值运行与 config.yml 持久化）
+struct AppConfig {
+    // 1. 标定板物理尺寸
+    cv::Size boardSize = cv::Size(6, 4);  // 棋盘格内角点排布（列 x 行）
+    float squareSizeM  = 0.06f;           // 单格实际边长（米）
+
+    // 2. 图像缩放与匹配参数
+    int procWidth = 1400;                 // 匹配前等比缩放的目标宽度（像素）
+    MatcherParams matcher;
+
+    // 3. 可视化与点云导出
+    float depthNearM     = 0.5f;          // 深度伪彩最近端（米）
+    float depthFarM      = 10.0f;         // 深度伪彩最远端（米）
+    float maxCloudDepthM = 6.0f;          // 导出点云保留的最大深度（米）
+    int plyStride        = 2;             // 点云下采样步长（每 N 个有效点保存 1 个）
+
+    // 4. 运行控制
+    int testPairIndex     = 0;            // 默认测试图对序号（0 起）
+    bool forceRecalibrate = false;        // 是否忽略标定缓存强制重标定
+
+    // 自动定位包含 data/ 目录的项目根目录
+    std::string projectRoot() const;
+
+    std::string calibDirLeft()   const;
+    std::string calibDirRight()  const;
+    std::string testDirLeft()    const;
+    std::string testDirRight()   const;
+    std::string outDir()         const;
+    std::string calibCachePath() const;
+    std::string configPath()     const;
+
+    // 使用 OpenCV FileStorage 读写 config.yml
+    bool loadFromFile(const std::string& path);
+    bool saveToFile(const std::string& path) const;
+};
+
+// 列出目录下所有 jpg / jpeg / png 图片并按文件名升序排列
+std::vector<std::string> listImages(const std::string& dir);

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="界面文件 (UI)">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EB01}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <QtMoc Include="CalibInfoDialog.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
+    <QtMoc Include="ImagePreviewDialog.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
+    <QtMoc Include="ImageViewWidget.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
+    <QtMoc Include="MainWindow.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
+    <QtMoc Include="SettingsDialog.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="CalibInfoDialog.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="ImagePreviewDialog.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="ImageViewWidget.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="main.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="MainWindow.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="SettingsDialog.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+  </ItemGroup>
+</Project>

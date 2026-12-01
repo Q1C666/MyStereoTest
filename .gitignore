@@ -1,0 +1,53 @@
+# Visual Studio cache & user-specific files
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.vcxproj.user
+*.VC.db
+*.VC.opendb
+ipch/
+
+# Build results & intermediate directories
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+Win32/
+ARM/
+ARM64/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Compiled binaries & build artifacts
+*.obj
+*.tlog
+*.log
+*.idb
+*.pdb
+*.ipdb
+*.iobj
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.pch
+*.recipe
+*.lastbuildstate
+
+# Qt generated files
+moc_*.cpp
+ui_*.h
+qrc_*.cpp
+
+# Project datasets & runtime outputs
+/data/
+/out/
+
+# OS junk
+Thumbs.db
+.DS_Store

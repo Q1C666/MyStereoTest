@@ -1,0 +1,11 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="StereoCore/StereoCore.vcxproj" Id="a1c4e2f0-8b3d-4c9a-9e12-7f6b5d4c3e21" />
+  <Project Path="MyStereoTest/MyStereoTest.vcxproj" Id="4db9bf50-fc49-4b3e-aae8-afd39e6a7da5" />
+  <Project Path="MyStereoGui/MyStereoGui.vcxproj" Id="b6a3e190-7c4d-4f12-9a58-3d2c8e1f0471">
+    <Platform Solution="*|x86" Project="x64" />
+  </Project>
+</Solution>
