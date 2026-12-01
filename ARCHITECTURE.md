@@ -23,13 +23,15 @@ MyStereoTest/
 │   ├── StereoVisualizer.{h,cpp}   # applyColorMap 伪彩渲染、绿线拼接图、savePly
 │   └── StereoPipeline.{h,cpp}     # 会话内存缓存 + 纯内存流水线 + 按需写盘导出
 │
-├── MyStereoGui/                   # Qt 6 桌面主软件（链接 StereoCore）
+├── MyStereoGui/                   # Qt 6 桌面主软件（链接 StereoCore + 海康 MVS SDK）
 │   ├── main.cpp
 │   ├── MainWindow.{h,cpp}         # 顶部工具栏 + 深度/视差主视图 + 底部摘要条 + 后台线程管理
 │   ├── ImageViewWidget.{h,cpp}    # 自适应缩放图像控件（鼠标测距等交互扩展点）
 │   ├── SettingsDialog.{h,cpp}     # 图形化参数设置弹窗（直接修改并保存 config.yml）
 │   ├── CalibInfoDialog.{h,cpp}    # 按需打开的标定详情弹窗（K1/D1/K2/D2/R/T）
-│   └── ImagePreviewDialog.{h,cpp} # 按需打开的图像校验弹窗（立体校正绿线图）
+│   ├── ImagePreviewDialog.{h,cpp} # 按需打开的图像校验弹窗（立体校正绿线图）
+│   ├── MvCameraManager.{h,cpp}    # 海康 MVS SDK 设备枚举、双通道取流与调参封装
+│   └── CameraPreviewDialog.{h,cpp}# 双目相机实时预览与原图抓拍弹窗
 │
 └── MyStereoTest/                  # 极简命令行回归工具（链接 StereoCore）
     └── main.cpp                   # 无界面跑完一次流程并输出指标，供改完代码后自动验证
@@ -77,10 +79,10 @@ StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
 
 ## 4. 常见新功能扩展清单（给未来 AI 参考）
 
-### 4.1 接入双目相机（先拍照预览，后续可扩展实时）
-1. 在 `StereoCore/` 新增 `StereoCamera.{h,cpp}` 封装 `cv::VideoCapture`（支持双独立设备索引或左右拼接单流拆帧），仅在 `StereoCore.vcxproj` 登记。
-2. 在 `MyStereoGui/` 新增非模态相机预览/采图窗口（或复用 `ImagePreviewDialog` 思路），采集到 `(frameL, frameR)` 后直接调用 `pipeline_.processPair(frameL, frameR, cfg, "camera", out, err)`。
-   - 注意：`StereoCalibrator::rectifyImagePair` 会检查图像尺寸是否等于 `calib.imgSize`，换新相机时需重新标定或保存对应分辨率的标定缓存。
+### 4.1 接入双目相机（已接入海康 MVS 双目实时预览，后续可扩展直接测距）
+1. 当前已通过 `MyStereoGui/MvCameraManager.{h,cpp}` 封装海康 MVS SDK（枚举、按序列号连接、GigE 最佳包长、帧率限制、曝光/增益/白平衡控制），并在 `MyStereoGui/CameraPreviewDialog.{h,cpp}` 实现双目实时预览与无损 PNG 原图抓拍（保存到 `out/captures/{left,right}/`），同时保持 `StereoCore/` 纯 C++20 + OpenCV 零外部相机 SDK 依赖。
+2. 后续如需在预览窗口直接触发「采集并计算深度」：通过 `leftChannel_.copyLatestRawBgr(frameL)` 和 `rightChannel_.copyLatestRawBgr(frameR)` 拿到 `(frameL, frameR)` 后直接送入 `pipeline_.processPair(frameL, frameR, cfg, "camera", out, err)` 即可。
+   - 注意：`StereoCalibrator::rectifyImagePair` 会检查图像尺寸是否等于 `calib.imgSize`，使用相机分辨率计算深度前需先用对应分辨率拍标定图并重标定。
 
 ### 4.2 新增或替换立体匹配算法
 1. 在 `StereoCore/AppConfig.h` 的 `MatcherParams` 中补充新算法选项（如算法枚举、新参数），并同步到 `AppConfig.cpp` 的 `loadFromFile` / `saveToFile`。

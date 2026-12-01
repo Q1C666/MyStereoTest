@@ -15,3 +15,6 @@ maxCloudDepthM: 6.
 plyStride: 2
 testPairIndex: 1
 forceRecalibrate: 0
+leftCameraSerial: DA4278831
+rightCameraSerial: DA4278938
+cameraPreviewFps: 2.

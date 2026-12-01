@@ -43,16 +43,23 @@ struct AppConfig {
     int testPairIndex     = 0;            // 默认测试图对序号（0 起）
     bool forceRecalibrate = false;        // 是否忽略标定缓存强制重标定
 
+    // 5. 双目相机预览配置（序列号持久化与默认帧率上限）
+    std::string leftCameraSerial;
+    std::string rightCameraSerial;
+    double cameraPreviewFps = 2.0;
+
     // 自动定位包含 data/ 目录的项目根目录
     std::string projectRoot() const;
 
-    std::string calibDirLeft()   const;
-    std::string calibDirRight()  const;
-    std::string testDirLeft()    const;
-    std::string testDirRight()   const;
-    std::string outDir()         const;
-    std::string calibCachePath() const;
-    std::string configPath()     const;
+    std::string calibDirLeft()     const;
+    std::string calibDirRight()    const;
+    std::string testDirLeft()      const;
+    std::string testDirRight()     const;
+    std::string outDir()           const;
+    std::string capturesDirLeft()  const;
+    std::string capturesDirRight() const;
+    std::string calibCachePath()   const;
+    std::string configPath()       const;
 
     // 使用 OpenCV FileStorage 读写 config.yml
     bool loadFromFile(const std::string& path);

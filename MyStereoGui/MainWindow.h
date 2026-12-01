@@ -13,6 +13,7 @@
 #include "StereoPipeline.h"
 
 class CalibInfoDialog;
+class CameraPreviewDialog;
 class ImagePreviewDialog;
 class ImageViewWidget;
 class QCheckBox;
@@ -35,6 +36,7 @@ private slots:
     void onOpenSettingsClicked();
     void onShowCalibDialogClicked();
     void onShowRectDialogClicked();
+    void onShowCameraDialogClicked();
 
 private:
     struct RunResult {
@@ -64,9 +66,10 @@ private:
     QPushButton* exportBtn_   = nullptr;
     QPushButton* saveCfgBtn_  = nullptr;
     QPushButton* settingsBtn_ = nullptr;
-    QPushButton* calibDlgBtn_ = nullptr;
-    QPushButton* rectDlgBtn_  = nullptr;
-    QLabel* statusLabel_      = nullptr;
+    QPushButton* calibDlgBtn_  = nullptr;
+    QPushButton* rectDlgBtn_   = nullptr;
+    QPushButton* cameraDlgBtn_ = nullptr;
+    QLabel* statusLabel_       = nullptr;
 
     // 中央主视图
     QTabWidget* imageTabs_       = nullptr;
@@ -85,8 +88,9 @@ private:
     QLabel* sumElapsed_       = nullptr;
 
     // 按需非模态弹窗
-    CalibInfoDialog* calibDialog_   = nullptr;
-    ImagePreviewDialog* rectDialog_ = nullptr;
+    CalibInfoDialog* calibDialog_     = nullptr;
+    ImagePreviewDialog* rectDialog_   = nullptr;
+    CameraPreviewDialog* cameraDialog_ = nullptr;
 
     // 会话状态与共享流水线
     AppConfig cfg_;

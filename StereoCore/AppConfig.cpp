@@ -30,13 +30,15 @@ std::string AppConfig::projectRoot() const {
     return fs::current_path().string();
 }
 
-std::string AppConfig::calibDirLeft()   const { return (fs::path(projectRoot()) / "data" / "calib" / "left").string(); }
-std::string AppConfig::calibDirRight()  const { return (fs::path(projectRoot()) / "data" / "calib" / "right").string(); }
-std::string AppConfig::testDirLeft()    const { return (fs::path(projectRoot()) / "data" / "test" / "left").string(); }
-std::string AppConfig::testDirRight()   const { return (fs::path(projectRoot()) / "data" / "test" / "right").string(); }
-std::string AppConfig::outDir()         const { return (fs::path(projectRoot()) / "out").string(); }
-std::string AppConfig::calibCachePath() const { return (fs::path(outDir()) / "calib_cache.yml").string(); }
-std::string AppConfig::configPath()     const { return (fs::path(projectRoot()) / "config.yml").string(); }
+std::string AppConfig::calibDirLeft()     const { return (fs::path(projectRoot()) / "data" / "calib" / "left").string(); }
+std::string AppConfig::calibDirRight()    const { return (fs::path(projectRoot()) / "data" / "calib" / "right").string(); }
+std::string AppConfig::testDirLeft()      const { return (fs::path(projectRoot()) / "data" / "test" / "left").string(); }
+std::string AppConfig::testDirRight()     const { return (fs::path(projectRoot()) / "data" / "test" / "right").string(); }
+std::string AppConfig::outDir()           const { return (fs::path(projectRoot()) / "out").string(); }
+std::string AppConfig::capturesDirLeft()  const { return (fs::path(outDir()) / "captures" / "left").string(); }
+std::string AppConfig::capturesDirRight() const { return (fs::path(outDir()) / "captures" / "right").string(); }
+std::string AppConfig::calibCachePath()   const { return (fs::path(outDir()) / "calib_cache.yml").string(); }
+std::string AppConfig::configPath()       const { return (fs::path(projectRoot()) / "config.yml").string(); }
 
 namespace {
 
@@ -98,6 +100,11 @@ bool AppConfig::loadFromFile(const std::string& path) {
     testPairIndex = std::max(0, testPairIndex);
     readBoolIfPresent(storage, "forceRecalibrate", forceRecalibrate);
 
+    readIfPresent(storage, "leftCameraSerial", leftCameraSerial);
+    readIfPresent(storage, "rightCameraSerial", rightCameraSerial);
+    readIfPresent(storage, "cameraPreviewFps", cameraPreviewFps);
+    cameraPreviewFps = std::clamp(cameraPreviewFps, 0.5, 60.0);
+
     return true;
 }
 
@@ -110,21 +117,24 @@ bool AppConfig::saveToFile(const std::string& path) const {
     MatcherParams safeMatcher = matcher;
     safeMatcher.sanitize();
 
-    storage << "boardWidth"       << boardSize.width;
-    storage << "boardHeight"      << boardSize.height;
-    storage << "squareSizeM"      << squareSizeM;
-    storage << "procWidth"        << std::max(64, procWidth);
-    storage << "numDisp"          << safeMatcher.numDisp;
-    storage << "blockSize"        << safeMatcher.blockSize;
-    storage << "useWlsFilter"     << (safeMatcher.useWlsFilter ? 1 : 0);
-    storage << "wlsLambda"        << safeMatcher.wlsLambda;
-    storage << "wlsSigma"         << safeMatcher.wlsSigma;
-    storage << "depthNearM"       << depthNearM;
-    storage << "depthFarM"        << depthFarM;
-    storage << "maxCloudDepthM"   << maxCloudDepthM;
-    storage << "plyStride"        << std::max(1, plyStride);
-    storage << "testPairIndex"    << std::max(0, testPairIndex);
-    storage << "forceRecalibrate" << (forceRecalibrate ? 1 : 0);
+    storage << "boardWidth"        << boardSize.width;
+    storage << "boardHeight"       << boardSize.height;
+    storage << "squareSizeM"       << squareSizeM;
+    storage << "procWidth"         << std::max(64, procWidth);
+    storage << "numDisp"           << safeMatcher.numDisp;
+    storage << "blockSize"         << safeMatcher.blockSize;
+    storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
+    storage << "wlsLambda"         << safeMatcher.wlsLambda;
+    storage << "wlsSigma"          << safeMatcher.wlsSigma;
+    storage << "depthNearM"        << depthNearM;
+    storage << "depthFarM"         << depthFarM;
+    storage << "maxCloudDepthM"    << maxCloudDepthM;
+    storage << "plyStride"         << std::max(1, plyStride);
+    storage << "testPairIndex"     << std::max(0, testPairIndex);
+    storage << "forceRecalibrate"  << (forceRecalibrate ? 1 : 0);
+    storage << "leftCameraSerial"  << leftCameraSerial;
+    storage << "rightCameraSerial" << rightCameraSerial;
+    storage << "cameraPreviewFps"  << std::clamp(cameraPreviewFps, 0.5, 60.0);
 
     return true;
 }

@@ -4,6 +4,7 @@
 
 #include "MainWindow.h"
 #include "CalibInfoDialog.h"
+#include "CameraPreviewDialog.h"
 #include "ImagePreviewDialog.h"
 #include "ImageViewWidget.h"
 #include "SettingsDialog.h"
@@ -38,6 +39,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 MainWindow::~MainWindow() {
+    if (cameraDialog_) {
+        cameraDialog_->stopPreview();
+    }
     joinWorker();
 }
 
@@ -172,8 +176,9 @@ void MainWindow::setupUi() {
     exportBtn_->setEnabled(false);
     saveCfgBtn_  = makeSecBtn(QStringLiteral(u"保存配置"));
     settingsBtn_ = makeSecBtn(QStringLiteral(u"参数设置"));
-    calibDlgBtn_ = makeSecBtn(QStringLiteral(u"标定详情"));
-    rectDlgBtn_  = makeSecBtn(QStringLiteral(u"绿线校验"));
+    calibDlgBtn_  = makeSecBtn(QStringLiteral(u"标定详情"));
+    rectDlgBtn_   = makeSecBtn(QStringLiteral(u"绿线校验"));
+    cameraDlgBtn_ = makeSecBtn(QStringLiteral(u"双目相机"));
 
     row1->addWidget(new QLabel(QStringLiteral(u"测试对："), topBar));
     row1->addWidget(pairSpin_);
@@ -186,6 +191,7 @@ void MainWindow::setupUi() {
     row1->addWidget(settingsBtn_);
     row1->addWidget(calibDlgBtn_);
     row1->addWidget(rectDlgBtn_);
+    row1->addWidget(cameraDlgBtn_);
 
     // 第二行：匹配参数 + 状态提示
     auto* row2 = new QHBoxLayout();
@@ -223,6 +229,7 @@ void MainWindow::setupUi() {
     connect(settingsBtn_, &QPushButton::clicked, this, &MainWindow::onOpenSettingsClicked);
     connect(calibDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCalibDialogClicked);
     connect(rectDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowRectDialogClicked);
+    connect(cameraDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCameraDialogClicked);
     connect(pairSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
         if (useCustomPair_) {
             useCustomPair_ = false;
@@ -540,4 +547,20 @@ void MainWindow::onShowRectDialogClicked() {
     rectDialog_->show();
     rectDialog_->raise();
     rectDialog_->activateWindow();
+}
+
+void MainWindow::onShowCameraDialogClicked() {
+    if (!cameraDialog_) {
+        cameraDialog_ = new CameraPreviewDialog(cfg_, this);
+        connect(cameraDialog_, &CameraPreviewDialog::cameraConfigChanged,
+                this, [this](const QString& leftSerial, const QString& rightSerial, double previewFps) {
+                    cfg_.leftCameraSerial = leftSerial.toLocal8Bit().toStdString();
+                    cfg_.rightCameraSerial = rightSerial.toLocal8Bit().toStdString();
+                    cfg_.cameraPreviewFps = previewFps;
+                    cfg_.saveToFile(cfg_.configPath());
+                });
+    }
+    cameraDialog_->show();
+    cameraDialog_->raise();
+    cameraDialog_->activateWindow();
 }

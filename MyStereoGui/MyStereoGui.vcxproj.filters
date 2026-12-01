@@ -9,6 +9,9 @@
     <QtMoc Include="CalibInfoDialog.h">
       <Filter>界面文件 (UI)</Filter>
     </QtMoc>
+    <QtMoc Include="CameraPreviewDialog.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
     <QtMoc Include="ImagePreviewDialog.h">
       <Filter>界面文件 (UI)</Filter>
     </QtMoc>
@@ -23,7 +26,15 @@
     </QtMoc>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="MvCameraManager.h">
+      <Filter>界面文件 (UI)</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="CalibInfoDialog.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="CameraPreviewDialog.cpp">
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>
     <ClCompile Include="ImagePreviewDialog.cpp">
@@ -36,6 +47,9 @@
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>
     <ClCompile Include="MainWindow.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="MvCameraManager.cpp">
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>
     <ClCompile Include="SettingsDialog.cpp">
