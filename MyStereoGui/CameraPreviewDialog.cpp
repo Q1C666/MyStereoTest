@@ -367,10 +367,10 @@ void CameraPreviewDialog::onRefreshDevicesClicked() {
         return;
     }
 
-    const QString prevLeft = leftCombo_->count() > 0
+    const QString prevLeft = leftCombo_->count() > 1
                                  ? leftCombo_->currentData().toString()
                                  : QString::fromLocal8Bit(cfg_.leftCameraSerial.c_str());
-    const QString prevRight = rightCombo_->count() > 0
+    const QString prevRight = rightCombo_->count() > 1
                                   ? rightCombo_->currentData().toString()
                                   : QString::fromLocal8Bit(cfg_.rightCameraSerial.c_str());
 
@@ -451,8 +451,7 @@ void CameraPreviewDialog::startPreview() {
 
     if (devR) {
         if (!rightChannel_.openAndStart(*devR, fpsCap, errMsg)) {
-            leftChannel_.close();
-            leftActive_ = false;
+            stopPreview();
             showError(QStringLiteral(u"右相机连接失败：%1").arg(QString::fromLocal8Bit(errMsg.c_str())));
             return;
         }
@@ -500,6 +499,7 @@ void CameraPreviewDialog::stopPreview() {
     leftActive_ = false;
     rightActive_ = false;
     isPreviewing_ = false;
+    hasBalanceWhite_ = false;
 
     if (leftStatusLabel_) {
         leftStatusLabel_->setText(QStringLiteral(u"已断开"));
@@ -538,7 +538,7 @@ void CameraPreviewDialog::updateParamControlsState() {
     expSpin_->setEnabled(active && !expAutoCheck_->isChecked());
     gainAutoCheck_->setEnabled(active);
     gainSpin_->setEnabled(active && !gainAutoCheck_->isChecked());
-    wbBtn_->setEnabled(active);
+    wbBtn_->setEnabled(active && hasBalanceWhite_);
 }
 
 std::vector<MvCameraChannel*> CameraPreviewDialog::targetChannels() {
@@ -600,7 +600,7 @@ void CameraPreviewDialog::syncUiFromCameraParams() {
         fpsSpin_->setValue(std::clamp(params.fps, fpsSpin_->minimum(), fpsSpin_->maximum()));
     }
 
-    wbBtn_->setEnabled(isPreviewing_ && params.hasBalanceWhite);
+    hasBalanceWhite_ = params.hasBalanceWhite;
     updateParamControlsState();
 }
 

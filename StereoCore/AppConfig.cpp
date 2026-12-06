@@ -23,7 +23,7 @@ void MatcherParams::sanitize() {
 std::string AppConfig::projectRoot() const {
     for (const char* candidate : {".", "..", "../.."}) {
         const fs::path p(candidate);
-        if (fs::exists(p / "data")) {
+        if (fs::exists(p / "data") || fs::exists(p / "config.yml")) {
             return fs::weakly_canonical(p).string();
         }
     }
@@ -66,46 +66,50 @@ bool AppConfig::loadFromFile(const std::string& path) {
         return false;
     }
 
-    cv::FileStorage storage(path, cv::FileStorage::READ);
-    if (!storage.isOpened()) {
+    try {
+        cv::FileStorage storage(path, cv::FileStorage::READ);
+        if (!storage.isOpened()) {
+            return false;
+        }
+
+        int bw = boardSize.width;
+        int bh = boardSize.height;
+        readIfPresent(storage, "boardWidth", bw);
+        readIfPresent(storage, "boardHeight", bh);
+        if (bw >= 2 && bh >= 2) {
+            boardSize = cv::Size(bw, bh);
+        }
+
+        readIfPresent(storage, "squareSizeM", squareSizeM);
+        readIfPresent(storage, "procWidth", procWidth);
+        procWidth = std::max(64, procWidth);
+
+        readIfPresent(storage, "numDisp", matcher.numDisp);
+        readIfPresent(storage, "blockSize", matcher.blockSize);
+        readBoolIfPresent(storage, "useWlsFilter", matcher.useWlsFilter);
+        readIfPresent(storage, "wlsLambda", matcher.wlsLambda);
+        readIfPresent(storage, "wlsSigma", matcher.wlsSigma);
+        matcher.sanitize();
+
+        readIfPresent(storage, "depthNearM", depthNearM);
+        readIfPresent(storage, "depthFarM", depthFarM);
+        readIfPresent(storage, "maxCloudDepthM", maxCloudDepthM);
+        readIfPresent(storage, "plyStride", plyStride);
+        plyStride = std::max(1, plyStride);
+
+        readIfPresent(storage, "testPairIndex", testPairIndex);
+        testPairIndex = std::max(0, testPairIndex);
+        readBoolIfPresent(storage, "forceRecalibrate", forceRecalibrate);
+
+        readIfPresent(storage, "leftCameraSerial", leftCameraSerial);
+        readIfPresent(storage, "rightCameraSerial", rightCameraSerial);
+        readIfPresent(storage, "cameraPreviewFps", cameraPreviewFps);
+        cameraPreviewFps = std::clamp(cameraPreviewFps, 0.5, 60.0);
+
+        return true;
+    } catch (const cv::Exception&) {
         return false;
     }
-
-    int bw = boardSize.width;
-    int bh = boardSize.height;
-    readIfPresent(storage, "boardWidth", bw);
-    readIfPresent(storage, "boardHeight", bh);
-    if (bw >= 2 && bh >= 2) {
-        boardSize = cv::Size(bw, bh);
-    }
-
-    readIfPresent(storage, "squareSizeM", squareSizeM);
-    readIfPresent(storage, "procWidth", procWidth);
-    procWidth = std::max(64, procWidth);
-
-    readIfPresent(storage, "numDisp", matcher.numDisp);
-    readIfPresent(storage, "blockSize", matcher.blockSize);
-    readBoolIfPresent(storage, "useWlsFilter", matcher.useWlsFilter);
-    readIfPresent(storage, "wlsLambda", matcher.wlsLambda);
-    readIfPresent(storage, "wlsSigma", matcher.wlsSigma);
-    matcher.sanitize();
-
-    readIfPresent(storage, "depthNearM", depthNearM);
-    readIfPresent(storage, "depthFarM", depthFarM);
-    readIfPresent(storage, "maxCloudDepthM", maxCloudDepthM);
-    readIfPresent(storage, "plyStride", plyStride);
-    plyStride = std::max(1, plyStride);
-
-    readIfPresent(storage, "testPairIndex", testPairIndex);
-    testPairIndex = std::max(0, testPairIndex);
-    readBoolIfPresent(storage, "forceRecalibrate", forceRecalibrate);
-
-    readIfPresent(storage, "leftCameraSerial", leftCameraSerial);
-    readIfPresent(storage, "rightCameraSerial", rightCameraSerial);
-    readIfPresent(storage, "cameraPreviewFps", cameraPreviewFps);
-    cameraPreviewFps = std::clamp(cameraPreviewFps, 0.5, 60.0);
-
-    return true;
 }
 
 bool AppConfig::saveToFile(const std::string& path) const {

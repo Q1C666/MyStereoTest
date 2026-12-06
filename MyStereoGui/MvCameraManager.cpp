@@ -240,8 +240,10 @@ void MvCameraChannel::grabLoop() {
             continue;
         }
         if (ret != MV_OK) {
-            std::lock_guard<std::mutex> lock(frameMutex_);
-            stats_.lastError = formatMvError("获取图像", ret);
+            {
+                std::lock_guard<std::mutex> lock(frameMutex_);
+                stats_.lastError = formatMvError("获取图像", ret);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
@@ -353,7 +355,7 @@ bool MvCameraChannel::takePreviewIfNewer(uint64_t& inOutSeq,
         return false;
     }
     inOutSeq = previewSeq_;
-    outRgb = latestPreviewRgb_.clone();
+    outRgb = latestPreviewRgb_;
     return true;
 }
 
@@ -367,7 +369,7 @@ bool MvCameraChannel::copyLatestRawBgr(cv::Mat& outBgr) const {
     if (latestRawBgr_.empty()) {
         return false;
     }
-    outBgr = latestRawBgr_.clone();
+    outBgr = latestRawBgr_;
     return true;
 }
 

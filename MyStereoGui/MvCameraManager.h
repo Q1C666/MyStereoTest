@@ -83,12 +83,12 @@ public:
     bool isOpen() const { return running_.load(); }
     const std::string& serialNumber() const { return serialNumber_; }
 
-    // 若存在更新的预览帧（RGB888，已缩放到合适预览宽度），则拷贝返回 true
+    // 若存在更新的预览帧（RGB888，已缩放到合适预览宽度），则共享只读引用返回 true（调用方勿原地修改）
     bool takePreviewIfNewer(uint64_t& inOutSeq, cv::Mat& outRgb, MvChannelStats& outStats) const;
 
     MvChannelStats stats() const;
 
-    // 拷贝最近一帧原始分辨率 BGR 图像用于抓拍保存
+    // 获取最近一帧原始分辨率 BGR 图像用于抓拍保存（共享只读引用，调用方勿原地修改）
     bool copyLatestRawBgr(cv::Mat& outBgr) const;
 
     // 读取与设置相机参数（线程安全）

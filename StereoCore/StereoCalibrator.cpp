@@ -95,8 +95,13 @@ bool StereoCalibrator::calibrateStereo(const std::vector<std::vector<cv::Point2f
     std::vector<std::vector<cv::Point2f>> ptsL, ptsR;
     const std::vector<cv::Point3f> board3d = makeObjectPoints();
 
-    const size_t pairCount = std::min(cornersL.size(), cornersR.size());
-    for (size_t i = 0; i < pairCount; ++i) {
+    if (cornersL.size() != cornersR.size()) {
+        errorMsg = "左右标定图数量不一致（左 " + std::to_string(cornersL.size()) +
+                   " 张，右 " + std::to_string(cornersR.size()) + " 张），请先核对配对后再标定";
+        return false;
+    }
+
+    for (size_t i = 0; i < cornersL.size(); ++i) {
         if (!cornersL[i].empty() && !cornersR[i].empty()) {
             objCommon.push_back(board3d);
             ptsL.push_back(cornersL[i]);
@@ -154,25 +159,30 @@ bool StereoCalibrator::saveCache(const std::string& cachePath, const StereoCalib
 bool StereoCalibrator::loadCache(const std::string& cachePath, StereoCalibData& data) const {
     if (!fs::exists(cachePath)) return false;
 
-    cv::FileStorage storage(cachePath, cv::FileStorage::READ);
-    if (!storage.isOpened()) return false;
+    try {
+        cv::FileStorage storage(cachePath, cv::FileStorage::READ);
+        if (!storage.isOpened()) return false;
 
-    int w = 0, h = 0;
-    storage["imgWidth"]  >> w;
-    storage["imgHeight"] >> h;
-    storage["K1"]        >> data.K1;
-    storage["D1"]        >> data.D1;
-    storage["K2"]        >> data.K2;
-    storage["D2"]        >> data.D2;
-    storage["R"]         >> data.R;
-    storage["T"]         >> data.T;
-    storage["rmsL"]      >> data.rmsL;
-    storage["rmsR"]      >> data.rmsR;
-    storage["stereoRms"] >> data.stereoRms;
+        int w = 0, h = 0;
+        storage["imgWidth"]  >> w;
+        storage["imgHeight"] >> h;
+        storage["K1"]        >> data.K1;
+        storage["D1"]        >> data.D1;
+        storage["K2"]        >> data.K2;
+        storage["D2"]        >> data.D2;
+        storage["R"]         >> data.R;
+        storage["T"]         >> data.T;
+        storage["rmsL"]      >> data.rmsL;
+        storage["rmsR"]      >> data.rmsR;
+        storage["stereoRms"] >> data.stereoRms;
 
-    data.imgSize = cv::Size(w, h);
-    return w > 0 && h > 0 && !data.K1.empty() && !data.K2.empty() &&
-           !data.R.empty() && !data.T.empty();
+        data.imgSize = cv::Size(w, h);
+        return w > 0 && h > 0 && !data.K1.empty() && !data.K2.empty() &&
+               !data.R.empty() && !data.T.empty();
+    } catch (const cv::Exception&) {
+        data = StereoCalibData{};
+        return false;
+    }
 }
 
 bool StereoCalibrator::loadOrCalibrate(const std::string& calibDirL,

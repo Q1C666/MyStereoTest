@@ -81,6 +81,7 @@ private:
     bool rightActive_ = false;
     bool isPreviewing_ = false;
     bool isSaving_ = false;
+    bool hasBalanceWhite_ = false;
 
     // 设备控制栏
     QPushButton* refreshBtn_ = nullptr;

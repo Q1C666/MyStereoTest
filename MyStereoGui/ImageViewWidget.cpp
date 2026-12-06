@@ -52,7 +52,7 @@ QPixmap ImageViewWidget::matBgrToPixmap(const cv::Mat& bgr) {
         return QPixmap();
     }
     QImage img(rgb.data, rgb.cols, rgb.rows, static_cast<int>(rgb.step), QImage::Format_RGB888);
-    return QPixmap::fromImage(img.copy());
+    return QPixmap::fromImage(img);
 }
 
 void ImageViewWidget::resizeEvent(QResizeEvent* event) {

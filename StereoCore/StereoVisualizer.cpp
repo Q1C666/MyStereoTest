@@ -113,5 +113,9 @@ size_t StereoVisualizer::savePly(const std::string& filePath,
             << static_cast<int>(cols[i][1]) << ' '
             << static_cast<int>(cols[i][0]) << '\n';
     }
+    out.flush();
+    if (!out.good()) {
+        return 0;
+    }
     return pts.size();
 }
