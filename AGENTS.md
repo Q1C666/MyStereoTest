@@ -1,0 +1,24 @@
+---
+description: MyStereoTest 项目的架构边界、海康 MVS SDK 集成、Qt/MSVC 避坑与构建回归规则
+---
+
+# MyStereoTest 开发规则
+
+## 1. 模块边界与外部依赖
+- **`StereoCore/`**：保持纯 C++20 + OpenCV，严禁引入 Qt、`<windows.h>` 或第三方相机 SDK，确保命令行回归工具 `MyStereoTest` 零硬件依赖。
+- **海康 MVS SDK**：通过系统环境变量 `$(MVCAM_COMMON_RUNENV)\Includes` 与 `$(MVCAM_COMMON_RUNENV)\Libraries\win64\MvCameraControl.lib` 引用，**不要将 SDK 头文件或 DLL 复制进仓库**；运行时自动加载系统 `PATH` 中的 `MvCameraControl.dll`。
+- **相机封装层**：当前放在 `MyStereoGui/MvCameraManager.{h,cpp}`，内部保持纯 C++（不引入 Qt 头文件），便于未来随时抽成独立 `StereoCamera` 静态库。
+
+## 2. Qt 6 & MSVC 构建避坑
+- `MyStereoGui/` 下任何带 `Q_OBJECT` 宏的头文件，必须在 `MyStereoGui.vcxproj` 中登记为 `<QtMoc Include="..." />`（不可用 `<ClInclude>`）。
+- 工程在中文 Windows 下以 `/source-charset:utf-8 /execution-charset:.936` 编译：Qt 界面字面量统一用 `QStringLiteral(u"...")`，来自纯 C++ 模块的 `std::string` 中文消息统一用 `QString::fromLocal8Bit(...)` 转换。
+
+## 3. 双目 GigE 相机（MV-CS200-10GC）实机约束
+- 两台 2000 万像素 GigE 相机共用千兆网口时，打开连接必须配置 `MV_CC_GetOptimalPacketSize`（`GevSCPSPacketSize`）、`MV_GrabStrategy_LatestImagesOnly` 与默认帧率上限（如 `2.0 fps`），并在后台线程先降采样再送入 Qt 界面。
+- 关闭相机必须严格按顺序：`running_ = false` → `join` 取流线程 → `MV_CC_StopGrabbing` → `MV_CC_CloseDevice` → `MV_CC_DestroyHandle`。
+- GigE 相机为独占连接，提醒用户在实机测试前先断开/关闭海康官方 MVS 客户端。
+
+## 4. 构建与回归验证
+- 改动代码后，在仓库根目录执行：
+  1. `& "G:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" MyStereoTest.slnx /p:Configuration=Release /p:Platform=x64 /m`（要求 0 错误）
+  2. `.\x64\Release\MyStereoTest.exe --no-export`（验证核心流水线无回归）

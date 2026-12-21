@@ -6,7 +6,7 @@ squareSizeM: 0.059999998658895493
 procWidth: 1400
 numDisp: 256
 blockSize: 5
-useWlsFilter: 0
+useWlsFilter: 1
 wlsLambda: 8000.
 wlsSigma: 1.5
 depthNearM: 0.5
