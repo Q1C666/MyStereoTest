@@ -184,6 +184,19 @@ void CalibInfoDialog::fillMatrix3x3(const std::array<QLabel*, 9>& cells, const c
 
 void CalibInfoDialog::updateCalibData(const StereoCalibData& calib) {
     if (calib.K1.empty() || calib.K2.empty()) {
+        metaLabel_->setText(QStringLiteral(u"当前数据源尚无标定数据，请先点击主窗口「双目标定」"));
+        auto clearCard = [](MatrixCardRefs& refs) {
+            refs.badge->setText(QStringLiteral(u"RMS --"));
+            for (QLabel* cell : refs.cells) {
+                if (cell) cell->setText(QStringLiteral(u"--"));
+            }
+            for (QLabel* val : refs.extraValues) {
+                if (val) val->setText(QStringLiteral(u"--"));
+            }
+        };
+        clearCard(leftCamRefs_);
+        clearCard(rightCamRefs_);
+        clearCard(extrinsicRefs_);
         return;
     }
 

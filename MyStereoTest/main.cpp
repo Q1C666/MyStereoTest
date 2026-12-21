@@ -15,6 +15,8 @@
 int main(int argc, char** argv) {
     AppConfig cfg;
     cfg.loadFromFile(cfg.configPath());
+    // 命令行回归默认面向 demo_data/，避免受实拍 data/ 空白状态影响
+    cfg.datasetDir = "demo_data";
 
     bool saveConfig = false;
     bool skipExport = false;
@@ -33,6 +35,9 @@ int main(int argc, char** argv) {
             skipExport = true;
         } else if (arg == "--pair" && i + 1 < argc) {
             cfg.testPairIndex = std::max(0, std::atoi(argv[++i]));
+        } else if (arg == "--dataset" && i + 1 < argc) {
+            const std::string ds = argv[++i];
+            cfg.datasetDir = (ds == "data") ? "data" : "demo_data";
         }
     }
     cfg.matcher.sanitize();
@@ -48,7 +53,7 @@ int main(int argc, char** argv) {
     StereoPipeline pipeline;
     StereoFrameOutput frame;
     std::string errorMsg;
-    if (!pipeline.processTestPair(cfg, frame, errorMsg)) {
+    if (!pipeline.processTestPair(cfg, frame, errorMsg, true)) {
         std::cerr << "[错误] " << errorMsg << std::endl;
         return 1;
     }
@@ -56,7 +61,7 @@ int main(int argc, char** argv) {
     std::cout << std::fixed << std::setprecision(2)
               << "========== 双目视觉命令行回归 ==========\n"
               << "  OpenCV   : " << cv::getVersionString() << "\n"
-              << "  根目录   : " << cfg.projectRoot() << "\n"
+              << "  根目录   : " << cfg.projectRoot() << " (数据源: " << cfg.datasetDir << ")\n"
               << "  测试对   : " << frame.pairName << "\n"
               << "  标定来源 : " << (frame.calibFromCache ? "缓存" : "重新标定")
               << " | 基线 B=" << (frame.calib.baselineM * 100.0) << " cm"

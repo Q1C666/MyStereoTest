@@ -17,6 +17,7 @@ class CameraPreviewDialog;
 class ImagePreviewDialog;
 class ImageViewWidget;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QSpinBox;
@@ -29,6 +30,8 @@ public:
     ~MainWindow() override;
 
 private slots:
+    void onDatasetChanged(int index);
+    void onCalibrateClicked();
     void onRunClicked();
     void onOpenPairClicked();
     void onExportClicked();
@@ -48,11 +51,15 @@ private:
     void setupUi();
     void applyConfigToUi(const AppConfig& cfg);
     AppConfig buildConfigFromUi() const;
+    void reloadDatasetState();
+    void refreshTestPairRange();
+    void updateCalibStatusUi();
     void applyResult(const RunResult& res);
     void refreshRectDialog();
     void joinWorker();
 
     // 顶部控制栏
+    QComboBox* datasetCombo_  = nullptr;
     QSpinBox* pairSpin_       = nullptr;
     QPushButton* openPairBtn_ = nullptr;
     QLabel* sourceBadge_      = nullptr;
@@ -60,8 +67,10 @@ private:
     QSpinBox* dispSpin_       = nullptr;
     QSpinBox* blockSpin_      = nullptr;
     QCheckBox* wlsCheck_      = nullptr;
-    QCheckBox* recalibCheck_  = nullptr;
+    QCheckBox* autoDepthCheck_ = nullptr;
+    QLabel* calibStatusBadge_ = nullptr;
 
+    QPushButton* calibBtn_    = nullptr;
     QPushButton* runBtn_      = nullptr;
     QPushButton* exportBtn_   = nullptr;
     QPushButton* saveCfgBtn_  = nullptr;

@@ -1,19 +1,21 @@
 %YAML:1.0
 ---
-boardWidth: 6
-boardHeight: 4
-squareSizeM: 0.059999998658895493
+boardWidth: 9
+boardHeight: 6
+squareSizeM: 0.0048000002279877663
 procWidth: 1400
 numDisp: 256
 blockSize: 5
 useWlsFilter: 1
 wlsLambda: 8000.
 wlsSigma: 1.5
+autoDepthRange: 1
 depthNearM: 0.5
 depthFarM: 10.
 maxCloudDepthM: 6.
 plyStride: 2
-testPairIndex: 1
+datasetDir: data
+testPairIndex: 0
 forceRecalibrate: 0
 leftCameraSerial: DA4278831
 rightCameraSerial: DA4278938

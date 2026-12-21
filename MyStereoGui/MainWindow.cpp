@@ -3,6 +3,7 @@
 // =====================================================================
 
 #include "MainWindow.h"
+#include "CalibDialog.h"
 #include "CalibInfoDialog.h"
 #include "CameraPreviewDialog.h"
 #include "ImagePreviewDialog.h"
@@ -12,16 +13,18 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabWidget>
-#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -33,9 +36,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     cfg_.loadFromFile(cfg_.configPath());
     setupUi();
     applyConfigToUi(cfg_);
-
-    // 窗口展示后自动跑一次默认测试图对
-    QTimer::singleShot(150, this, &MainWindow::onRunClicked);
+    reloadDatasetState();
 }
 
 MainWindow::~MainWindow() {
@@ -158,16 +159,22 @@ void MainWindow::setupUi() {
         return btn;
     };
 
-    // 第一行：输入源 + 主要动作 + 按需弹窗
+    // 第一行：数据源 + 输入源 + 标定/匹配动作 + 按需弹窗
     auto* row1 = new QHBoxLayout();
-    row1->setSpacing(8);
+    row1->setSpacing(7);
 
-    pairSpin_    = makeSpin(1, testCount, 1, 80);
+    datasetCombo_ = new QComboBox(topBar);
+    datasetCombo_->setFixedHeight(28);
+    datasetCombo_->addItem(QStringLiteral(u"实拍数据 (data)"), QStringLiteral(u"data"));
+    datasetCombo_->addItem(QStringLiteral(u"示例集 (demo_data)"), QStringLiteral(u"demo_data"));
+
+    pairSpin_    = makeSpin(1, testCount, 1, 70);
     openPairBtn_ = makeSecBtn(QStringLiteral(u"打开左右图…"));
-    sourceBadge_ = new QLabel(QStringLiteral(u"默认测试集"), topBar);
+    sourceBadge_ = new QLabel(QStringLiteral(u"默认图集"), topBar);
     sourceBadge_->setStyleSheet(QStringLiteral(
         u"background-color: #F1F5F9; color: #475569; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
 
+    calibBtn_ = makeSecBtn(QStringLiteral(u"双目标定"));
     runBtn_ = new QPushButton(QStringLiteral(u"运行双目匹配"), topBar);
     runBtn_->setObjectName(QStringLiteral(u"runBtn"));
     runBtn_->setFixedHeight(28);
@@ -180,11 +187,13 @@ void MainWindow::setupUi() {
     rectDlgBtn_   = makeSecBtn(QStringLiteral(u"绿线校验"));
     cameraDlgBtn_ = makeSecBtn(QStringLiteral(u"双目相机"));
 
+    row1->addWidget(datasetCombo_);
     row1->addWidget(new QLabel(QStringLiteral(u"测试对："), topBar));
     row1->addWidget(pairSpin_);
     row1->addWidget(openPairBtn_);
     row1->addWidget(sourceBadge_);
     row1->addStretch();
+    row1->addWidget(calibBtn_);
     row1->addWidget(runBtn_);
     row1->addWidget(exportBtn_);
     row1->addWidget(saveCfgBtn_);
@@ -193,16 +202,17 @@ void MainWindow::setupUi() {
     row1->addWidget(rectDlgBtn_);
     row1->addWidget(cameraDlgBtn_);
 
-    // 第二行：匹配参数 + 状态提示
+    // 第二行：匹配参数 + 标定状态 + 运行提示
     auto* row2 = new QHBoxLayout();
     row2->setSpacing(10);
 
-    widthSpin_    = makeSpin(320, 3200, 100, 112);
-    dispSpin_     = makeSpin(16, 1024, 16, 108);
-    blockSpin_    = makeSpin(3, 21, 2, 84);
-    wlsCheck_     = new QCheckBox(QStringLiteral(u"WLS 去噪滤波"), topBar);
-    recalibCheck_ = new QCheckBox(QStringLiteral(u"强制重标定"), topBar);
+    widthSpin_      = makeSpin(320, 3200, 100, 102);
+    dispSpin_       = makeSpin(16, 1024, 16, 98);
+    blockSpin_      = makeSpin(3, 21, 2, 74);
+    wlsCheck_       = new QCheckBox(QStringLiteral(u"WLS 去噪滤波"), topBar);
+    autoDepthCheck_ = new QCheckBox(QStringLiteral(u"自动色标"), topBar);
 
+    calibStatusBadge_ = new QLabel(QStringLiteral(u"未标定"), topBar);
     statusLabel_ = new QLabel(QStringLiteral(u"准备就绪"), topBar);
     statusLabel_->setStyleSheet(QStringLiteral(u"color: #475569; font-size: 12px;"));
 
@@ -213,7 +223,8 @@ void MainWindow::setupUi() {
     row2->addWidget(new QLabel(QStringLiteral(u"匹配块："), topBar));
     row2->addWidget(blockSpin_);
     row2->addWidget(wlsCheck_);
-    row2->addWidget(recalibCheck_);
+    row2->addWidget(autoDepthCheck_);
+    row2->addWidget(calibStatusBadge_);
     row2->addStretch();
     row2->addWidget(statusLabel_);
 
@@ -222,6 +233,9 @@ void MainWindow::setupUi() {
     mainLayout->addWidget(topBar);
 
     // 信号连接
+    connect(datasetCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onDatasetChanged);
+    connect(calibBtn_, &QPushButton::clicked, this, &MainWindow::onCalibrateClicked);
     connect(runBtn_, &QPushButton::clicked, this, &MainWindow::onRunClicked);
     connect(openPairBtn_, &QPushButton::clicked, this, &MainWindow::onOpenPairClicked);
     connect(exportBtn_, &QPushButton::clicked, this, &MainWindow::onExportClicked);
@@ -233,7 +247,9 @@ void MainWindow::setupUi() {
     connect(pairSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
         if (useCustomPair_) {
             useCustomPair_ = false;
-            sourceBadge_->setText(QStringLiteral(u"默认测试集"));
+            sourceBadge_->setText(cfg_.datasetDir == "demo_data"
+                ? QStringLiteral(u"示例测试集")
+                : QStringLiteral(u"实拍图集"));
         }
     });
 
@@ -248,8 +264,8 @@ void MainWindow::setupUi() {
 
     // -------------------- 2. 中间超大主视图（只保留深度图与视差图） --------------------
     imageTabs_ = new QTabWidget(root);
-    depthView_ = new ImageViewWidget(imageTabs_, QStringLiteral(u"正在计算深度图..."));
-    dispView_  = new ImageViewWidget(imageTabs_, QStringLiteral(u"正在计算视差图..."));
+    depthView_ = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击“运行双目匹配”计算深度图"));
+    dispView_  = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击“运行双目匹配”计算视差图"));
 
     imageTabs_->addTab(depthView_, QStringLiteral(u"深度图（0.5~10 m）"));
     imageTabs_->addTab(dispView_,  QStringLiteral(u"视差图（SGBM）"));
@@ -291,27 +307,128 @@ void MainWindow::setupUi() {
 }
 
 void MainWindow::applyConfigToUi(const AppConfig& cfg) {
+    {
+        const QSignalBlocker blockDs(datasetCombo_);
+        const int dsIdx = datasetCombo_->findData(QString::fromStdString(cfg.datasetDir));
+        datasetCombo_->setCurrentIndex(dsIdx >= 0 ? dsIdx : 0);
+    }
     pairSpin_->setValue(std::clamp(cfg.testPairIndex + 1, pairSpin_->minimum(), pairSpin_->maximum()));
     widthSpin_->setValue(std::clamp(cfg.procWidth, widthSpin_->minimum(), widthSpin_->maximum()));
     dispSpin_->setValue(std::clamp(cfg.matcher.numDisp, dispSpin_->minimum(), dispSpin_->maximum()));
     blockSpin_->setValue(std::clamp(cfg.matcher.blockSize, blockSpin_->minimum(), blockSpin_->maximum()));
     wlsCheck_->setChecked(cfg.matcher.useWlsFilter);
-    recalibCheck_->setChecked(cfg.forceRecalibrate);
+    autoDepthCheck_->setChecked(cfg.autoDepthRange);
 
     imageTabs_->setTabText(
-        0, QStringLiteral(u"深度图（%1~%2 m）").arg(cfg.depthNearM, 0, 'f', 1).arg(cfg.depthFarM, 0, 'f', 1));
+        0, cfg.autoDepthRange
+            ? QStringLiteral(u"深度图（自动色标）")
+            : QStringLiteral(u"深度图（%1~%2 m）").arg(cfg.depthNearM, 0, 'f', 2).arg(cfg.depthFarM, 0, 'f', 2));
 }
 
 AppConfig MainWindow::buildConfigFromUi() const {
     AppConfig cfg = cfg_;
+    cfg.datasetDir             = datasetCombo_->currentData().toString().toStdString();
     cfg.testPairIndex          = pairSpin_->value() - 1;
     cfg.procWidth              = widthSpin_->value();
     cfg.matcher.numDisp        = dispSpin_->value();
     cfg.matcher.blockSize      = blockSpin_->value();
     cfg.matcher.useWlsFilter   = wlsCheck_->isChecked();
-    cfg.forceRecalibrate       = recalibCheck_->isChecked();
+    cfg.autoDepthRange         = autoDepthCheck_->isChecked();
+    cfg.forceRecalibrate       = false;
     cfg.matcher.sanitize();
     return cfg;
+}
+
+void MainWindow::refreshTestPairRange() {
+    const int countL = static_cast<int>(listImages(cfg_.testDirLeft()).size());
+    const int countR = static_cast<int>(listImages(cfg_.testDirRight()).size());
+    const int pairCount = std::max(1, std::min(countL, countR));
+    const QSignalBlocker blockSpin(pairSpin_);
+    pairSpin_->setRange(1, pairCount);
+    pairSpin_->setValue(std::clamp(pairSpin_->value(), 1, pairCount));
+}
+
+void MainWindow::updateCalibStatusUi() {
+    if (pipeline_.hasCalibration()) {
+        const StereoCalibData& c = pipeline_.currentCalibration();
+        QString badge = QStringLiteral(u"已标定 | B=%1 cm | RMS %2")
+            .arg(c.baselineM * 100.0, 0, 'f', 2)
+            .arg(c.stereoRms, 0, 'f', 3);
+        if (c.isConvergent) {
+            badge += QStringLiteral(u" | 会聚 %1°").arg(c.convergenceAngleDeg, 0, 'f', 1);
+        }
+        if (c.swapLeftRight) {
+            badge += QStringLiteral(u" | 已自动对调左右");
+        }
+        calibStatusBadge_->setText(badge);
+        calibStatusBadge_->setStyleSheet(QStringLiteral(
+            u"background-color: #ECFDF5; color: #047857; border: 1px solid #A7F3D0;"
+            u"border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600;"));
+        if (calibDialog_ && calibDialog_->isVisible()) {
+            calibDialog_->updateCalibData(c);
+        }
+    } else {
+        calibStatusBadge_->setText(QStringLiteral(u"未标定（请先点击“双目标定”）"));
+        calibStatusBadge_->setStyleSheet(QStringLiteral(
+            u"background-color: #FFFBEB; color: #B45309; border: 1px solid #FDE68A;"
+            u"border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600;"));
+        if (calibDialog_ && calibDialog_->isVisible()) {
+            calibDialog_->updateCalibData(StereoCalibData{});
+        }
+    }
+}
+
+void MainWindow::reloadDatasetState() {
+    refreshTestPairRange();
+    if (!useCustomPair_) {
+        sourceBadge_->setText(cfg_.datasetDir == "demo_data"
+            ? QStringLiteral(u"示例测试集")
+            : QStringLiteral(u"实拍图集"));
+    }
+
+    StereoCalibData loaded;
+    std::string err;
+    if (!pipeline_.loadCalibration(cfg_.calibCachePath(), loaded, err)) {
+        pipeline_.clearCalibration();
+        statusLabel_->setText(QStringLiteral(u"当前数据源尚未标定，请先点击“双目标定”"));
+    } else {
+        statusLabel_->setText(QStringLiteral(u"已加载默认标定，点击“运行双目匹配”开始计算"));
+    }
+    errorBanner_->hide();
+    updateCalibStatusUi();
+}
+
+void MainWindow::onDatasetChanged(int) {
+    if (isRunning_) {
+        return;
+    }
+    cfg_.datasetDir = datasetCombo_->currentData().toString().toStdString();
+    useCustomPair_ = false;
+    cfg_.saveToFile(cfg_.configPath());
+    reloadDatasetState();
+}
+
+void MainWindow::onCalibrateClicked() {
+    if (isRunning_) {
+        return;
+    }
+
+    cfg_ = buildConfigFromUi();
+    const StereoCalibData* existing = pipeline_.hasCalibration() ? &pipeline_.currentCalibration() : nullptr;
+    CalibDialog dlg(cfg_, existing, this);
+    connect(&dlg, &CalibDialog::calibrationCompleted,
+            this, [this](const StereoCalibData& calib, cv::Size boardSize, float squareSizeM) {
+                pipeline_.setCalibration(calib, cfg_.calibCachePath());
+                cfg_.boardSize = boardSize;
+                cfg_.squareSizeM = squareSizeM;
+                cfg_.saveToFile(cfg_.configPath());
+                errorBanner_->hide();
+                updateCalibStatusUi();
+                statusLabel_->setText(QStringLiteral(u"标定完成并设为默认（B=%1 cm，RMS=%2 px）")
+                    .arg(calib.baselineM * 100.0, 0, 'f', 2)
+                    .arg(calib.stereoRms, 0, 'f', 3));
+            });
+    dlg.exec();
 }
 
 void MainWindow::onRunClicked() {
@@ -319,18 +436,43 @@ void MainWindow::onRunClicked() {
         return;
     }
 
-    joinWorker();
-
-    isRunning_ = true;
-    runBtn_->setEnabled(false);
-    errorBanner_->hide();
-    statusLabel_->setText(QStringLiteral(u"正在计算中，请稍候..."));
-
     // 规范化并回写界面参数
     const AppConfig runCfg = buildConfigFromUi();
     dispSpin_->setValue(runCfg.matcher.numDisp);
     blockSpin_->setValue(runCfg.matcher.blockSize);
     cfg_ = runCfg;
+
+    // 标定与匹配彻底分离：若当前数据源尚未标定，直接提示并引导打开标定弹窗
+    if (!pipeline_.hasCalibration()) {
+        StereoCalibData loaded;
+        std::string loadErr;
+        if (!pipeline_.loadCalibration(cfg_.calibCachePath(), loaded, loadErr)) {
+            updateCalibStatusUi();
+            errorBanner_->setText(QStringLiteral(u"当前数据源尚未完成双目标定，无法执行立体匹配。"));
+            errorBanner_->show();
+            statusLabel_->setText(QStringLiteral(u"请先完成双目标定"));
+            const auto reply = QMessageBox::question(
+                this,
+                QStringLiteral(u"尚未完成双目标定"),
+                QStringLiteral(u"当前数据源尚无默认标定结果。\n是否立即打开「双目标定」弹窗？"),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::Yes);
+            if (reply == QMessageBox::Yes) {
+                onCalibrateClicked();
+            }
+            return;
+        }
+        updateCalibStatusUi();
+    }
+
+    joinWorker();
+
+    isRunning_ = true;
+    datasetCombo_->setEnabled(false);
+    calibBtn_->setEnabled(false);
+    runBtn_->setEnabled(false);
+    errorBanner_->hide();
+    statusLabel_->setText(QStringLiteral(u"正在计算中，请稍候..."));
 
     const bool customMode = useCustomPair_;
     const std::string pathL = customLeftPath_;
@@ -350,10 +492,10 @@ void MainWindow::onRunClicked() {
                 const std::string pairName =
                     fs::path(pathL).filename().string() + " <-> " +
                     fs::path(pathR).filename().string();
-                res.ok = pipeline_.processPair(rawL, rawR, runCfg, pairName, res.frame, errorMsg);
+                res.ok = pipeline_.processPair(rawL, rawR, runCfg, pairName, res.frame, errorMsg, false);
             }
         } else {
-            res.ok = pipeline_.processTestPair(runCfg, res.frame, errorMsg);
+            res.ok = pipeline_.processTestPair(runCfg, res.frame, errorMsg, false);
         }
 
         if (!res.ok) {
@@ -370,6 +512,8 @@ void MainWindow::onRunClicked() {
 
 void MainWindow::applyResult(const RunResult& res) {
     isRunning_ = false;
+    datasetCombo_->setEnabled(true);
+    calibBtn_->setEnabled(true);
     runBtn_->setEnabled(true);
 
     if (!res.ok) {
@@ -383,17 +527,28 @@ void MainWindow::applyResult(const RunResult& res) {
     hasValidFrame_ = true;
     exportBtn_->setEnabled(true);
 
-    // 如果上次勾选了重标定，跑完后取消勾选，避免下次误触发全量重标定
-    if (recalibCheck_->isChecked()) {
-        recalibCheck_->setChecked(false);
-        cfg_.forceRecalibrate = false;
-    }
-
     depthView_->setMatBgr(lastFrame_.depthColorBgr);
     dispView_->setMatBgr(lastFrame_.dispColorBgr);
+    const int depthPrec = (lastFrame_.usedDepthFarM < 2.0f) ? 2 : 1;
     imageTabs_->setTabText(
-        1, lastFrame_.stereo.usedWls ? QStringLiteral(u"视差图（SGBM + WLS）")
-                                     : QStringLiteral(u"视差图（SGBM）"));
+        0, lastFrame_.usedAutoDepthRange
+            ? QStringLiteral(u"深度图（自动 %1~%2 m）")
+                  .arg(lastFrame_.usedDepthNearM, 0, 'f', depthPrec)
+                  .arg(lastFrame_.usedDepthFarM, 0, 'f', depthPrec)
+            : QStringLiteral(u"深度图（%1~%2 m）")
+                  .arg(lastFrame_.usedDepthNearM, 0, 'f', depthPrec)
+                  .arg(lastFrame_.usedDepthFarM, 0, 'f', depthPrec));
+
+    QString dispTab = lastFrame_.stereo.usedWls
+        ? QStringLiteral(u"视差图（SGBM + WLS")
+        : QStringLiteral(u"视差图（SGBM");
+    if (lastFrame_.calib.isConvergent) {
+        dispTab += QStringLiteral(u" | 视差 [%1, %2]")
+            .arg(lastFrame_.stereo.usedMinDisp)
+            .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp);
+    }
+    dispTab += QStringLiteral(u"）");
+    imageTabs_->setTabText(1, dispTab);
 
     sumBaseline_->setText(QStringLiteral(u"%1 cm").arg(lastFrame_.calib.baselineM * 100.0, 0, 'f', 2));
     sumValidRatio_->setText(QStringLiteral(u"%1 %").arg(lastFrame_.stereo.validRatioPct, 0, 'f', 1));
@@ -414,14 +569,11 @@ void MainWindow::applyResult(const RunResult& res) {
                   .arg(cpt[0], 0, 'f', 2).arg(cpt[1], 0, 'f', 2).arg(cpt[2], 0, 'f', 2)
             : QStringLiteral(u"无效像素"));
 
-    statusLabel_->setText(QStringLiteral(u"完成：%1（%2，%3 秒）")
+    statusLabel_->setText(QStringLiteral(u"完成：%1（%2 秒）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
-        .arg(lastFrame_.calibFromCache ? QStringLiteral(u"命中缓存") : QStringLiteral(u"重新标定"))
         .arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
-    if (calibDialog_ && calibDialog_->isVisible()) {
-        calibDialog_->updateCalibData(lastFrame_.calib);
-    }
+    updateCalibStatusUi();
     if (rectDialog_ && rectDialog_->isVisible()) {
         refreshRectDialog();
     }
@@ -512,16 +664,17 @@ void MainWindow::onOpenSettingsClicked() {
 
     errorBanner_->hide();
     statusLabel_->setText(QStringLiteral(u"已更新并保存参数到 config.yml"));
-    onRunClicked();
+    if (hasValidFrame_ && pipeline_.hasCalibration()) {
+        onRunClicked();
+    }
 }
 
 void MainWindow::onShowCalibDialogClicked() {
     if (!calibDialog_) {
         calibDialog_ = new CalibInfoDialog(this);
     }
-    if (hasValidFrame_) {
-        calibDialog_->updateCalibData(lastFrame_.calib);
-    }
+    calibDialog_->updateCalibData(
+        pipeline_.hasCalibration() ? pipeline_.currentCalibration() : StereoCalibData{});
     calibDialog_->show();
     calibDialog_->raise();
     calibDialog_->activateWindow();
@@ -558,6 +711,12 @@ void MainWindow::onShowCameraDialogClicked() {
                     cfg_.rightCameraSerial = rightSerial.toLocal8Bit().toStdString();
                     cfg_.cameraPreviewFps = previewFps;
                     cfg_.saveToFile(cfg_.configPath());
+                });
+        connect(cameraDialog_, &CameraPreviewDialog::captureSaved,
+                this, [this](bool isCalibration) {
+                    if (!isCalibration && cfg_.datasetDir == "data") {
+                        refreshTestPairRange();
+                    }
                 });
     }
     cameraDialog_->show();

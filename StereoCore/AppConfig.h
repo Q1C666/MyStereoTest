@@ -34,32 +34,39 @@ struct AppConfig {
     MatcherParams matcher;
 
     // 3. 可视化与点云导出
-    float depthNearM     = 0.5f;          // 深度伪彩最近端（米）
-    float depthFarM      = 10.0f;         // 深度伪彩最远端（米）
+    bool autoDepthRange  = true;          // 是否按当前帧 5%~95% 有效深度自动适配伪彩色标
+    float depthNearM     = 0.5f;          // 手动深度伪彩最近端（米）
+    float depthFarM      = 10.0f;         // 手动深度伪彩最远端（米）
     float maxCloudDepthM = 6.0f;          // 导出点云保留的最大深度（米）
     int plyStride        = 2;             // 点云下采样步长（每 N 个有效点保存 1 个）
 
-    // 4. 运行控制
-    int testPairIndex     = 0;            // 默认测试图对序号（0 起）
-    bool forceRecalibrate = false;        // 是否忽略标定缓存强制重标定
+    // 4. 运行与数据源控制
+    std::string datasetDir = "data";      // 当前活动数据源目录（"data" 或 "demo_data"）
+    int testPairIndex      = 0;           // 默认测试图对序号（0 起）
+    bool forceRecalibrate  = false;       // 命令行兼容：是否忽略标定缓存强制重标定
 
     // 5. 双目相机预览配置（序列号持久化与默认帧率上限）
     std::string leftCameraSerial;
     std::string rightCameraSerial;
     double cameraPreviewFps = 2.0;
 
-    // 自动定位包含 data/ 目录的项目根目录
+    // 自动定位包含 data/、demo_data/ 或 config.yml 的项目根目录
     std::string projectRoot() const;
 
+    // 当前活动数据源的标定/测试目录与对应默认标定缓存
     std::string calibDirLeft()     const;
     std::string calibDirRight()    const;
     std::string testDirLeft()      const;
     std::string testDirRight()     const;
     std::string outDir()           const;
-    std::string capturesDirLeft()  const;
-    std::string capturesDirRight() const;
     std::string calibCachePath()   const;
     std::string configPath()       const;
+
+    // 实拍数据目录（供双目相机预览抓拍固定写入 data/）
+    std::string dataCalibDirLeft()  const;
+    std::string dataCalibDirRight() const;
+    std::string dataTestDirLeft()   const;
+    std::string dataTestDirRight()  const;
 
     // 使用 OpenCV FileStorage 读写 config.yml
     bool loadFromFile(const std::string& path);

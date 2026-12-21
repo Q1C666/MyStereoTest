@@ -13,35 +13,77 @@
 
 namespace fs = std::filesystem;
 
+bool StereoPipeline::loadCalibration(const std::string& cachePath,
+                                     StereoCalibData& outCalib,
+                                     std::string& errorMsg) {
+    if (hasCalib_ && cachedCachePath_ == cachePath) {
+        outCalib = cachedCalib_;
+        return true;
+    }
+
+    StereoCalibData nextCalib;
+    if (!StereoCalibrator::loadCacheAndRectify(cachePath, nextCalib, errorMsg)) {
+        return false;
+    }
+
+    cachedCalib_ = std::move(nextCalib);
+    cachedCachePath_ = cachePath;
+    hasCalib_ = true;
+    outCalib = cachedCalib_;
+    return true;
+}
+
+bool StereoPipeline::runCalibration(const std::string& calibDirL,
+                                    const std::string& calibDirR,
+                                    cv::Size boardSize,
+                                    float squareSizeM,
+                                    const std::string& cachePath,
+                                    StereoCalibData& outCalib,
+                                    std::string& errorMsg) {
+    StereoCalibData nextCalib;
+    StereoCalibrator calibrator(boardSize, squareSizeM);
+    if (!calibrator.calibrateAndSave(calibDirL, calibDirR, cachePath, nextCalib, errorMsg)) {
+        return false;
+    }
+
+    cachedCalib_ = std::move(nextCalib);
+    cachedCachePath_ = cachePath;
+    hasCalib_ = true;
+    outCalib = cachedCalib_;
+    return true;
+}
+
+void StereoPipeline::setCalibration(const StereoCalibData& calib, const std::string& cachePath) {
+    cachedCalib_ = calib;
+    cachedCachePath_ = cachePath;
+    hasCalib_ = !calib.K1.empty() && !calib.K2.empty();
+}
+
+void StereoPipeline::clearCalibration() {
+    hasCalib_ = false;
+    cachedCachePath_.clear();
+    cachedCalib_ = StereoCalibData{};
+}
+
 bool StereoPipeline::ensureCalibrated(const AppConfig& cfg,
                                       bool& outLoadedFromCache,
                                       std::string& errorMsg) {
-    const CalibKey key{
-        cfg.boardSize,
-        cfg.squareSizeM,
-        cfg.calibDirLeft(),
-        cfg.calibDirRight(),
-        cfg.calibCachePath()
-    };
-
-    if (hasCalib_ && !cfg.forceRecalibrate && key == cachedCalibKey_) {
+    const std::string cachePath = cfg.calibCachePath();
+    if (hasCalib_ && !cfg.forceRecalibrate && cachedCachePath_ == cachePath) {
         outLoadedFromCache = true;
         return true;
     }
 
-    std::error_code ec;
-    fs::create_directories(cfg.outDir(), ec);
-
     StereoCalibData nextCalib;
     StereoCalibrator calibrator(cfg.boardSize, cfg.squareSizeM);
     if (!calibrator.loadOrCalibrate(
-            key.calibDirL, key.calibDirR, key.cachePath,
+            cfg.calibDirLeft(), cfg.calibDirRight(), cachePath,
             cfg.forceRecalibrate, nextCalib, outLoadedFromCache, errorMsg)) {
         return false;
     }
 
     cachedCalib_ = std::move(nextCalib);
-    cachedCalibKey_ = key;
+    cachedCachePath_ = cachePath;
     hasCalib_ = true;
     return true;
 }
@@ -51,12 +93,21 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
                                  const AppConfig& cfg,
                                  const std::string& pairName,
                                  StereoFrameOutput& out,
-                                 std::string& errorMsg) {
+                                 std::string& errorMsg,
+                                 bool allowAutoCalibrate) {
     const auto tStart = std::chrono::steady_clock::now();
 
-    bool loadedFromCache = false;
-    if (!ensureCalibrated(cfg, loadedFromCache, errorMsg)) {
-        return false;
+    bool loadedFromCache = true;
+    if (allowAutoCalibrate) {
+        if (!ensureCalibrated(cfg, loadedFromCache, errorMsg)) {
+            return false;
+        }
+    } else {
+        StereoCalibData activeCalib;
+        if (!loadCalibration(cfg.calibCachePath(), activeCalib, errorMsg)) {
+            errorMsg = "当前数据源尚未完成标定，请先点击“双目标定”生成默认标定结果";
+            return false;
+        }
     }
 
     StereoCalibrator calibrator(cfg.boardSize, cfg.squareSizeM);
@@ -77,8 +128,19 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
     out.stereo         = matcher_.compute(smallL, smallR, cachedCalib_, scale, cfg.matcher);
     out.rectSmallL     = smallL;
     out.rectSmallR     = smallR;
-    out.dispColorBgr   = visualizer_.colorizeDisparity(out.stereo.disparity);
-    out.depthColorBgr  = visualizer_.colorizeDepth(out.stereo.depthMap, cfg.depthNearM, cfg.depthFarM);
+
+    float nearM = cfg.depthNearM;
+    float farM  = cfg.depthFarM;
+    bool autoUsed = false;
+    if (cfg.autoDepthRange && visualizer_.computeAutoDepthRange(out.stereo.depthMap, nearM, farM)) {
+        autoUsed = true;
+    }
+    const cv::Mat validDepthMask = (out.stereo.depthMap > 0.0f);
+    out.dispColorBgr   = visualizer_.colorizeDisparity(out.stereo.disparity, validDepthMask);
+    out.depthColorBgr  = visualizer_.colorizeDepth(out.stereo.depthMap, nearM, farM);
+    out.usedAutoDepthRange = autoUsed;
+    out.usedDepthNearM = nearM;
+    out.usedDepthFarM  = farM;
     out.rawSize        = rawL.size();
     out.procSize       = smallL.size();
     out.pairName       = pairName;
@@ -91,11 +153,12 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
 
 bool StereoPipeline::processTestPair(const AppConfig& cfg,
                                      StereoFrameOutput& out,
-                                     std::string& errorMsg) {
+                                     std::string& errorMsg,
+                                     bool allowAutoCalibrate) {
     const std::vector<std::string> testL = listImages(cfg.testDirLeft());
     const std::vector<std::string> testR = listImages(cfg.testDirRight());
     if (testL.empty() || testR.empty()) {
-        errorMsg = "data/test/left 或 right 目录中没有测试图片";
+        errorMsg = cfg.datasetDir + "/test/left 或 right 目录中没有测试图片";
         return false;
     }
 
@@ -111,7 +174,7 @@ bool StereoPipeline::processTestPair(const AppConfig& cfg,
 
     const std::string pairName = fs::path(testL[idx]).filename().string() + " <-> " +
                                  fs::path(testR[idx]).filename().string();
-    return processPair(rawL, rawR, cfg, pairName, out, errorMsg);
+    return processPair(rawL, rawR, cfg, pairName, out, errorMsg, allowAutoCalibrate);
 }
 
 bool StereoPipeline::exportOutputs(const std::string& outDir,

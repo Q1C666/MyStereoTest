@@ -23,6 +23,8 @@ struct StereoResult {
     double baselineM = 0.0;     // 物理基线 B（米）
     double validRatioPct = 0.0; // 有效像素百分比（%）
     double medianDepthM = 0.0;  // 有效深度中位数（米）
+    int usedMinDisp = 0;        // 实际使用的最小视差起点（会聚双目自动估计）
+    int usedNumDisp = 0;        // 实际使用的视差搜索宽度
     bool usedWls = false;       // 本次是否启用了 WLS 滤波
 };
 
@@ -36,10 +38,15 @@ public:
                          const MatcherParams& params);
 
 private:
-    void ensureMatchers(const MatcherParams& params);
+    void ensureMatchers(const MatcherParams& params, int minDisp);
+    static int estimateConvergentMinDisp(const cv::Mat& grayL,
+                                         const cv::Mat& grayR,
+                                         const cv::Mat& Qscaled,
+                                         int numDisp);
 
     bool initialized_ = false;
     MatcherParams cachedParams_;
+    int cachedMinDisp_ = 0;
     cv::Ptr<cv::StereoSGBM> leftMatcher_;
     cv::Ptr<cv::StereoMatcher> rightMatcher_;
     cv::Ptr<cv::ximgproc::DisparityWLSFilter> wlsFilter_;

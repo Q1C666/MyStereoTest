@@ -46,6 +46,7 @@ qrc_*.cpp
 
 # Project datasets & runtime outputs
 /data/
+/demo_data/
 /out/
 
 # OS junk

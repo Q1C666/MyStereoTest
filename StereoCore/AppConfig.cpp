@@ -23,22 +23,35 @@ void MatcherParams::sanitize() {
 std::string AppConfig::projectRoot() const {
     for (const char* candidate : {".", "..", "../.."}) {
         const fs::path p(candidate);
-        if (fs::exists(p / "data") || fs::exists(p / "config.yml")) {
+        if (fs::exists(p / "data") || fs::exists(p / "demo_data") || fs::exists(p / "config.yml")) {
             return fs::weakly_canonical(p).string();
         }
     }
     return fs::current_path().string();
 }
 
-std::string AppConfig::calibDirLeft()     const { return (fs::path(projectRoot()) / "data" / "calib" / "left").string(); }
-std::string AppConfig::calibDirRight()    const { return (fs::path(projectRoot()) / "data" / "calib" / "right").string(); }
-std::string AppConfig::testDirLeft()      const { return (fs::path(projectRoot()) / "data" / "test" / "left").string(); }
-std::string AppConfig::testDirRight()     const { return (fs::path(projectRoot()) / "data" / "test" / "right").string(); }
-std::string AppConfig::outDir()           const { return (fs::path(projectRoot()) / "out").string(); }
-std::string AppConfig::capturesDirLeft()  const { return (fs::path(outDir()) / "captures" / "left").string(); }
-std::string AppConfig::capturesDirRight() const { return (fs::path(outDir()) / "captures" / "right").string(); }
-std::string AppConfig::calibCachePath()   const { return (fs::path(outDir()) / "calib_cache.yml").string(); }
+namespace {
+
+std::string normalizeDatasetDir(const std::string& raw) {
+    return (raw == "demo_data") ? "demo_data" : "data";
+}
+
+}  // namespace
+
+std::string AppConfig::calibDirLeft()  const { return (fs::path(projectRoot()) / normalizeDatasetDir(datasetDir) / "calib" / "left").string(); }
+std::string AppConfig::calibDirRight() const { return (fs::path(projectRoot()) / normalizeDatasetDir(datasetDir) / "calib" / "right").string(); }
+std::string AppConfig::testDirLeft()   const { return (fs::path(projectRoot()) / normalizeDatasetDir(datasetDir) / "test"  / "left").string(); }
+std::string AppConfig::testDirRight()  const { return (fs::path(projectRoot()) / normalizeDatasetDir(datasetDir) / "test"  / "right").string(); }
+std::string AppConfig::outDir()        const { return (fs::path(projectRoot()) / "out").string(); }
+std::string AppConfig::calibCachePath() const {
+    const char* fileName = (normalizeDatasetDir(datasetDir) == "demo_data") ? "calib_demo.yml" : "calib_data.yml";
+    return (fs::path(outDir()) / fileName).string();
+}
 std::string AppConfig::configPath()       const { return (fs::path(projectRoot()) / "config.yml").string(); }
+std::string AppConfig::dataCalibDirLeft()  const { return (fs::path(projectRoot()) / "data" / "calib" / "left").string(); }
+std::string AppConfig::dataCalibDirRight() const { return (fs::path(projectRoot()) / "data" / "calib" / "right").string(); }
+std::string AppConfig::dataTestDirLeft()   const { return (fs::path(projectRoot()) / "data" / "test"  / "left").string(); }
+std::string AppConfig::dataTestDirRight()  const { return (fs::path(projectRoot()) / "data" / "test"  / "right").string(); }
 
 namespace {
 
@@ -91,12 +104,15 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readIfPresent(storage, "wlsSigma", matcher.wlsSigma);
         matcher.sanitize();
 
+        readBoolIfPresent(storage, "autoDepthRange", autoDepthRange);
         readIfPresent(storage, "depthNearM", depthNearM);
         readIfPresent(storage, "depthFarM", depthFarM);
         readIfPresent(storage, "maxCloudDepthM", maxCloudDepthM);
         readIfPresent(storage, "plyStride", plyStride);
         plyStride = std::max(1, plyStride);
 
+        readIfPresent(storage, "datasetDir", datasetDir);
+        datasetDir = normalizeDatasetDir(datasetDir);
         readIfPresent(storage, "testPairIndex", testPairIndex);
         testPairIndex = std::max(0, testPairIndex);
         readBoolIfPresent(storage, "forceRecalibrate", forceRecalibrate);
@@ -130,10 +146,12 @@ bool AppConfig::saveToFile(const std::string& path) const {
     storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
     storage << "wlsLambda"         << safeMatcher.wlsLambda;
     storage << "wlsSigma"          << safeMatcher.wlsSigma;
+    storage << "autoDepthRange"    << (autoDepthRange ? 1 : 0);
     storage << "depthNearM"        << depthNearM;
     storage << "depthFarM"         << depthFarM;
     storage << "maxCloudDepthM"    << maxCloudDepthM;
     storage << "plyStride"         << std::max(1, plyStride);
+    storage << "datasetDir"        << normalizeDatasetDir(datasetDir);
     storage << "testPairIndex"     << std::max(0, testPairIndex);
     storage << "forceRecalibrate"  << (forceRecalibrate ? 1 : 0);
     storage << "leftCameraSerial"  << leftCameraSerial;

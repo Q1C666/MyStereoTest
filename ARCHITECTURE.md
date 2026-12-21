@@ -11,27 +11,31 @@ MyStereoTest/
 ├── MyStereoTest.slnx              # Visual Studio 解决方案入口（F5 启动 MyStereoGui）
 ├── ARCHITECTURE.md                # 本说明书
 ├── config.yml                     # 运行时配置（可选；缺失时自动使用代码默认值）
-├── data/
-│   ├── calib/left & right/        # 棋盘格标定图
-│   └── test/left  & right/        # 实景测试图
-├── out/                           # calib_cache.yml、导出图片与 .ply 点云
+├── data/                          # 实拍双目图片（相机预览窗直接写入）
+│   ├── calib/left & right/        # 实拍棋盘格标定图
+│   └── test/left  & right/        # 实拍实物图对
+├── demo_data/                     # 外来示例数据集（算法测试与命令行回归默认）
+│   ├── calib/left & right/
+│   └── test/left  & right/
+├── out/                           # calib_data.yml / calib_demo.yml、导出图片与 .ply 点云
 │
 ├── StereoCore/                    # 核心算法静态库（纯 C++20 + OpenCV，无界面/系统弹窗耦合）
-│   ├── AppConfig.{h,cpp}          # 参数结构体 + config.yml 读写 + 路径/图片扫描工具
-│   ├── StereoCalibrator.{h,cpp}   # 单/双目标定、calib_cache.yml 读写、立体校正
+│   ├── AppConfig.{h,cpp}          # 参数结构体 + config.yml 读写 + 数据源路径与图片扫描工具
+│   ├── StereoCalibrator.{h,cpp}   # 单/双目标定、calib_*.yml 读写、立体校正
 │   ├── StereoMatcher.{h,cpp}      # SGBM + 可选 WLS 滤波 + cv::reprojectImageTo3D
 │   ├── StereoVisualizer.{h,cpp}   # applyColorMap 伪彩渲染、绿线拼接图、savePly
-│   └── StereoPipeline.{h,cpp}     # 会话内存缓存 + 纯内存流水线 + 按需写盘导出
+│   └── StereoPipeline.{h,cpp}     # 显式标定管理 + 纯内存匹配流水线 + 按需写盘导出
 │
 ├── MyStereoGui/                   # Qt 6 桌面主软件（链接 StereoCore + 海康 MVS SDK）
 │   ├── main.cpp
-│   ├── MainWindow.{h,cpp}         # 顶部工具栏 + 深度/视差主视图 + 底部摘要条 + 后台线程管理
+│   ├── MainWindow.{h,cpp}         # 数据源切换 + 双目标定/运行匹配 + 深度/视差主视图 + 底部摘要条
+│   ├── CalibDialog.{h,cpp}        # 独立双目标定弹窗（目录选择、棋盘格毫米参数、后台标定与结果摘要）
 │   ├── ImageViewWidget.{h,cpp}    # 自适应缩放图像控件（鼠标测距等交互扩展点）
-│   ├── SettingsDialog.{h,cpp}     # 图形化参数设置弹窗（直接修改并保存 config.yml）
+│   ├── SettingsDialog.{h,cpp}     # 图形化参数设置弹窗（深度着色、点云与 WLS 参数）
 │   ├── CalibInfoDialog.{h,cpp}    # 按需打开的标定详情弹窗（K1/D1/K2/D2/R/T）
 │   ├── ImagePreviewDialog.{h,cpp} # 按需打开的图像校验弹窗（立体校正绿线图）
 │   ├── MvCameraManager.{h,cpp}    # 海康 MVS SDK 设备枚举、双通道取流与调参封装
-│   └── CameraPreviewDialog.{h,cpp}# 双目相机实时预览与原图抓拍弹窗
+│   └── CameraPreviewDialog.{h,cpp}# 双目相机实时预览与标定图/实物图分类抓拍弹窗
 │
 └── MyStereoTest/                  # 极简命令行回归工具（链接 StereoCore）
     └── main.cpp                   # 无界面跑完一次流程并输出指标，供改完代码后自动验证
@@ -55,8 +59,8 @@ StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
    └─ 5. StereoVisualizer      ──► depthColorBgr / dispColorBgr（纯内存返回，不写硬盘）
 ```
 
-- **Qt 界面**只在用户点击「导出到 out/」时调用 `StereoPipeline::exportOutputs()` 写入 PNG 与 `cloud.ply`，并在点击「绿线校验」时才绘制绿线图。
-- **命令行工具**默认跑完 `testPairIndex` 并导出结果，支持 `--wls`、`--no-wls`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
+- **Qt 界面**：标定与匹配严格分离——点击「双目标定」显式生成当前数据源的默认标定（`out/calib_data.yml` 或 `out/calib_demo.yml`），点击「运行双目匹配」只复用已加载的默认标定；点击「导出到 out/」时才写入 PNG 与 `cloud.ply`。
+- **命令行工具**：默认面向 `demo_data/` 跑完 `testPairIndex` 并导出结果，支持 `--dataset data|demo`、`--wls`、`--no-wls`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
 
 ---
 

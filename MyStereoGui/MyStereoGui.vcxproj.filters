@@ -6,6 +6,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <QtMoc Include="CalibDialog.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
     <QtMoc Include="CalibInfoDialog.h">
       <Filter>界面文件 (UI)</Filter>
     </QtMoc>
@@ -31,6 +34,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="CalibDialog.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
     <ClCompile Include="CalibInfoDialog.cpp">
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>

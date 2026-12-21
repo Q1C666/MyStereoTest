@@ -14,10 +14,13 @@ public:
     // 左右校正图横向拼接并每 40 像素绘制水平绿线（用于按需检查极线对齐）
     cv::Mat makeRectifiedPair(const cv::Mat& smallL, const cv::Mat& smallR) const;
 
-    // 视差图自适应伪彩渲染（无效区为纯黑）
-    cv::Mat colorizeDisparity(const cv::Mat& disparity) const;
+    // 视差图自适应伪彩渲染（可传入有效掩码以支持会聚双目负视差；无效区为纯黑）
+    cv::Mat colorizeDisparity(const cv::Mat& disparity, const cv::Mat& validMask = cv::Mat()) const;
 
-    // 深度图固定距离区间 [nearM, farM] 伪彩渲染（无效区为纯黑）
+    // 计算深度图 5%~95% 自适应色标区间（排除极端飞点）
+    bool computeAutoDepthRange(const cv::Mat& depthMap, float& outNearM, float& outFarM) const;
+
+    // 深度图指定距离区间 [nearM, farM] 伪彩渲染（近处暖色、远处冷色，无效区为纯黑）
     cv::Mat colorizeDepth(const cv::Mat& depthMap, float nearM, float farM) const;
 
     // 导出标准 ASCII .ply 彩色点云，返回实际写入点数

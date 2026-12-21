@@ -18,7 +18,7 @@
 SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
     : QDialog(parent), baseCfg_(initialCfg) {
     setWindowTitle(QStringLiteral(u"参数设置（config.yml）"));
-    resize(560, 480);
+    resize(540, 360);
 
     setStyleSheet(QStringLiteral(uR"(
         QDialog {
@@ -127,9 +127,9 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
             QStringLiteral(u"控制深度图伪彩范围及 .ply 点云过滤"),
             g);
 
-        depthNearSpin_ = makeDoubleSpin(0.05, 50.0, 0.1, 2, c);
-        depthFarSpin_  = makeDoubleSpin(0.5, 100.0, 0.5, 2, c);
-        maxCloudSpin_  = makeDoubleSpin(0.5, 100.0, 0.5, 2, c);
+        depthNearSpin_ = makeDoubleSpin(0.02, 50.0, 0.05, 2, c);
+        depthFarSpin_  = makeDoubleSpin(0.05, 100.0, 0.10, 2, c);
+        maxCloudSpin_  = makeDoubleSpin(0.10, 100.0, 0.10, 2, c);
         plyStrideSpin_ = makeSpin(1, 16, 1, c);
 
         addRow(g, 0, QStringLiteral(u"深度图最近色标（米）："), depthNearSpin_);
@@ -151,23 +151,6 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
 
         addRow(g, 0, QStringLiteral(u"平滑强度 Lambda（典型 8000）："), wlsLambdaSpin_);
         addRow(g, 1, QStringLiteral(u"边缘敏感度 Sigma（越小越贴合边界）："), wlsSigmaSpin_);
-    }
-
-    // 3. 棋盘格标定板尺寸
-    {
-        QGridLayout* g = nullptr;
-        QFrame* c = makeCard(
-            QStringLiteral(u"棋盘格标定板尺寸"),
-            QStringLiteral(u"仅在勾选“强制重标定”时使用"),
-            g);
-
-        boardColsSpin_  = makeSpin(2, 30, 1, c);
-        boardRowsSpin_  = makeSpin(2, 30, 1, c);
-        squareSizeSpin_ = makeDoubleSpin(0.001, 1.0, 0.005, 4, c);
-
-        addRow(g, 0, QStringLiteral(u"内角点列数（非方格数）："), boardColsSpin_);
-        addRow(g, 1, QStringLiteral(u"内角点行数（非方格数）："), boardRowsSpin_);
-        addRow(g, 2, QStringLiteral(u"单格物理边长（米）："), squareSizeSpin_);
     }
 
     root->addStretch();
@@ -205,10 +188,6 @@ void SettingsDialog::applyToControls(const AppConfig& cfg) {
 
     wlsLambdaSpin_->setValue(cfg.matcher.wlsLambda);
     wlsSigmaSpin_->setValue(cfg.matcher.wlsSigma);
-
-    boardColsSpin_->setValue(cfg.boardSize.width);
-    boardRowsSpin_->setValue(cfg.boardSize.height);
-    squareSizeSpin_->setValue(cfg.squareSizeM);
 }
 
 void SettingsDialog::resetDefaults() {
@@ -216,8 +195,8 @@ void SettingsDialog::resetDefaults() {
 }
 
 void SettingsDialog::onAcceptClicked() {
-    if (depthFarSpin_->value() <= depthNearSpin_->value()) {
-        depthFarSpin_->setValue(depthNearSpin_->value() + 0.5);
+    if (depthFarSpin_->value() <= depthNearSpin_->value() + 0.02) {
+        depthFarSpin_->setValue(depthNearSpin_->value() + 0.05);
     }
     accept();
 }
@@ -225,15 +204,12 @@ void SettingsDialog::onAcceptClicked() {
 AppConfig SettingsDialog::config() const {
     AppConfig cfg = baseCfg_;
     cfg.depthNearM        = static_cast<float>(depthNearSpin_->value());
-    cfg.depthFarM         = std::max(cfg.depthNearM + 0.5f, static_cast<float>(depthFarSpin_->value()));
+    cfg.depthFarM         = std::max(cfg.depthNearM + 0.02f, static_cast<float>(depthFarSpin_->value()));
     cfg.maxCloudDepthM    = static_cast<float>(maxCloudSpin_->value());
     cfg.plyStride         = plyStrideSpin_->value();
 
     cfg.matcher.wlsLambda = wlsLambdaSpin_->value();
     cfg.matcher.wlsSigma  = wlsSigmaSpin_->value();
     cfg.matcher.sanitize();
-
-    cfg.boardSize         = cv::Size(boardColsSpin_->value(), boardRowsSpin_->value());
-    cfg.squareSizeM       = static_cast<float>(squareSizeSpin_->value());
     return cfg;
 }

@@ -35,9 +35,4 @@ private:
     // 2. WLS 滤波参数
     QDoubleSpinBox* wlsLambdaSpin_  = nullptr;
     QDoubleSpinBox* wlsSigmaSpin_   = nullptr;
-
-    // 3. 棋盘格标定板尺寸
-    QSpinBox* boardColsSpin_        = nullptr;
-    QSpinBox* boardRowsSpin_        = nullptr;
-    QDoubleSpinBox* squareSizeSpin_ = nullptr;
 };

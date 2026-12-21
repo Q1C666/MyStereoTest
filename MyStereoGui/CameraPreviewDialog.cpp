@@ -73,6 +73,7 @@ CameraPreviewDialog::CameraPreviewDialog(const AppConfig& cfg, QWidget* parent)
     connect(refreshTimer_, &QTimer::timeout, this, &CameraPreviewDialog::onRefreshTick);
 
     onRefreshDevicesClicked();
+    updateCaptureModeUi();
     updateActionButtonStates();
     updateParamControlsState();
 }
@@ -168,11 +169,11 @@ void CameraPreviewDialog::setupUi() {
     refreshBtn_ = makeSecBtn(QStringLiteral(u"刷新设备"));
 
     leftCombo_ = new QComboBox(ctrlBar);
-    leftCombo_->setMinimumWidth(250);
+    leftCombo_->setMinimumWidth(200);
     leftCombo_->setFixedHeight(28);
 
     rightCombo_ = new QComboBox(ctrlBar);
-    rightCombo_->setMinimumWidth(250);
+    rightCombo_->setMinimumWidth(200);
     rightCombo_->setFixedHeight(28);
 
     toggleBtn_ = new QPushButton(QStringLiteral(u"开始预览"), ctrlBar);
@@ -180,16 +181,27 @@ void CameraPreviewDialog::setupUi() {
     toggleBtn_->setProperty("streaming", false);
     toggleBtn_->setFixedHeight(28);
 
-    saveCaptureBtn_ = makeSecBtn(QStringLiteral(u"保存当前左右原图"));
+    captureModeCombo_ = new QComboBox(ctrlBar);
+    captureModeCombo_->setFixedHeight(28);
+    captureModeCombo_->addItem(QStringLiteral(u"拍摄标定图"), static_cast<int>(CaptureMode::Calibration));
+    captureModeCombo_->addItem(QStringLiteral(u"拍摄实物图"), static_cast<int>(CaptureMode::Object));
+
+    saveCaptureBtn_ = makeSecBtn(QStringLiteral(u"保存标定图"));
     saveCaptureBtn_->setEnabled(false);
 
+    captureCountLabel_ = new QLabel(QStringLiteral(u"0 对"), ctrlBar);
+    captureCountLabel_->setStyleSheet(QStringLiteral(
+        u"background-color: #F1F5F9; color: #334155; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+
     row1->addWidget(refreshBtn_);
-    row1->addWidget(new QLabel(QStringLiteral(u"左相机："), ctrlBar));
+    row1->addWidget(new QLabel(QStringLiteral(u"左："), ctrlBar));
     row1->addWidget(leftCombo_, 1);
-    row1->addWidget(new QLabel(QStringLiteral(u"右相机："), ctrlBar));
+    row1->addWidget(new QLabel(QStringLiteral(u"右："), ctrlBar));
     row1->addWidget(rightCombo_, 1);
     row1->addWidget(toggleBtn_);
+    row1->addWidget(captureModeCombo_);
     row1->addWidget(saveCaptureBtn_);
+    row1->addWidget(captureCountLabel_);
 
     // Row 2: 相机参数调节
     auto* row2 = new QHBoxLayout();
@@ -298,6 +310,8 @@ void CameraPreviewDialog::setupUi() {
     // -------------------- 信号连接 --------------------
     connect(refreshBtn_, &QPushButton::clicked, this, &CameraPreviewDialog::onRefreshDevicesClicked);
     connect(toggleBtn_, &QPushButton::clicked, this, &CameraPreviewDialog::onTogglePreviewClicked);
+    connect(captureModeCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &CameraPreviewDialog::onCaptureModeChanged);
     connect(saveCaptureBtn_, &QPushButton::clicked, this, &CameraPreviewDialog::onSaveCaptureClicked);
 
     connect(targetCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
@@ -528,7 +542,39 @@ void CameraPreviewDialog::updateActionButtonStates() {
     refreshBtn_->setEnabled(!isPreviewing_);
     leftCombo_->setEnabled(!isPreviewing_);
     rightCombo_->setEnabled(!isPreviewing_);
+    captureModeCombo_->setEnabled(!isSaving_);
     saveCaptureBtn_->setEnabled(isPreviewing_ && !isSaving_);
+}
+
+void CameraPreviewDialog::onCaptureModeChanged(int) {
+    updateCaptureModeUi();
+}
+
+void CameraPreviewDialog::updateCaptureModeUi() {
+    if (!captureModeCombo_ || !saveCaptureBtn_ || !captureCountLabel_) {
+        return;
+    }
+
+    const bool isCalib =
+        (static_cast<CaptureMode>(captureModeCombo_->currentData().toInt()) == CaptureMode::Calibration);
+    saveCaptureBtn_->setText(isCalib ? QStringLiteral(u"保存标定图") : QStringLiteral(u"保存实物图"));
+
+    const std::string dirL = isCalib ? cfg_.dataCalibDirLeft() : cfg_.dataTestDirLeft();
+    const std::string dirR = isCalib ? cfg_.dataCalibDirRight() : cfg_.dataTestDirRight();
+    const size_t countL = listImages(dirL).size();
+    const size_t countR = listImages(dirR).size();
+
+    if (countL == countR) {
+        captureCountLabel_->setText(QStringLiteral(u"已有 %1 对").arg(static_cast<qulonglong>(countL)));
+        captureCountLabel_->setStyleSheet(QStringLiteral(
+            u"background-color: #F1F5F9; color: #334155; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+    } else {
+        captureCountLabel_->setText(QStringLiteral(u"左 %1 / 右 %2")
+            .arg(static_cast<qulonglong>(countL))
+            .arg(static_cast<qulonglong>(countR)));
+        captureCountLabel_->setStyleSheet(QStringLiteral(
+            u"background-color: #FEF3C7; color: #92400E; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+    }
 }
 
 void CameraPreviewDialog::updateParamControlsState() {
@@ -752,17 +798,23 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
 
     joinSaveThread();
     isSaving_ = true;
-    saveCaptureBtn_->setEnabled(false);
+    updateActionButtonStates();
     clearError();
-    infoLabel_->setText(QStringLiteral(u"正在保存无损 PNG 原图..."));
+
+    const bool isCalib =
+        (static_cast<CaptureMode>(captureModeCombo_->currentData().toInt()) == CaptureMode::Calibration);
+    infoLabel_->setText(isCalib ? QStringLiteral(u"正在保存无损标定原图...")
+                                : QStringLiteral(u"正在保存无损实物原图..."));
 
     const std::string stamp =
         QDateTime::currentDateTime().toString(QStringLiteral(u"yyyyMMdd_HHmmss_zzz")).toStdString();
-    const std::string dirL = cfg_.capturesDirLeft();
-    const std::string dirR = cfg_.capturesDirRight();
+    const std::string dirL = isCalib ? cfg_.dataCalibDirLeft() : cfg_.dataTestDirLeft();
+    const std::string dirR = isCalib ? cfg_.dataCalibDirRight() : cfg_.dataTestDirRight();
+    const std::string prefix = isCalib ? "calib_" : "obj_";
+    const QString relFolder = isCalib ? QStringLiteral(u"data/calib") : QStringLiteral(u"data/test");
 
     QPointer<CameraPreviewDialog> self(this);
-    saveThread_ = std::thread([this, self, hasL, hasR, frameL, frameR, stamp, dirL, dirR]() {
+    saveThread_ = std::thread([this, self, hasL, hasR, frameL, frameR, stamp, dirL, dirR, prefix, relFolder, isCalib]() {
         bool ok = true;
         QString errMsg;
         int savedCount = 0;
@@ -770,7 +822,7 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
         std::error_code ec;
         if (hasL) {
             fs::create_directories(dirL, ec);
-            const fs::path pathL = fs::path(dirL) / ("cap_" + stamp + ".png");
+            const fs::path pathL = fs::path(dirL) / (prefix + stamp + ".png");
             if (!cv::imwrite(pathL.string(), frameL)) {
                 ok = false;
                 errMsg = QStringLiteral(u"保存左图失败：%1").arg(QString::fromLocal8Bit(pathL.string().c_str()));
@@ -780,7 +832,7 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
         }
         if (ok && hasR) {
             fs::create_directories(dirR, ec);
-            const fs::path pathR = fs::path(dirR) / ("cap_" + stamp + ".png");
+            const fs::path pathR = fs::path(dirR) / (prefix + stamp + ".png");
             if (!cv::imwrite(pathR.string(), frameR)) {
                 ok = false;
                 errMsg = QStringLiteral(u"保存右图失败：%1").arg(QString::fromLocal8Bit(pathR.string().c_str()));
@@ -789,22 +841,25 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
             }
         }
 
-        const QString stampQt = QString::fromStdString(stamp);
-        QMetaObject::invokeMethod(this, [self, ok, errMsg, savedCount, stampQt]() {
+        const QString fileNameQt = QString::fromStdString(prefix + stamp + ".png");
+        QMetaObject::invokeMethod(this, [self, ok, errMsg, savedCount, relFolder, fileNameQt, isCalib]() {
             if (!self) {
                 return;
             }
             self->isSaving_ = false;
             self->updateActionButtonStates();
+            self->updateCaptureModeUi();
             if (!ok) {
                 self->showError(errMsg);
                 self->infoLabel_->setText(QStringLiteral(u"抓拍保存失败"));
             } else {
                 self->clearError();
                 self->infoLabel_->setText(
-                    QStringLiteral(u"已保存 %1 张原图：out/captures/*/cap_%2.png")
+                    QStringLiteral(u"已保存 %1 张原图：%2/*/%3")
                         .arg(savedCount)
-                        .arg(stampQt));
+                        .arg(relFolder)
+                        .arg(fileNameQt));
+                emit self->captureSaved(isCalib);
             }
         }, Qt::QueuedConnection);
     });

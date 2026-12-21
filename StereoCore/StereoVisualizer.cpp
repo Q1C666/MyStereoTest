@@ -25,18 +25,19 @@ cv::Mat StereoVisualizer::makeRectifiedPair(const cv::Mat& smallL,
     return pairView;
 }
 
-cv::Mat StereoVisualizer::colorizeDisparity(const cv::Mat& disparity) const {
+cv::Mat StereoVisualizer::colorizeDisparity(const cv::Mat& disparity,
+                                            const cv::Mat& validMask) const {
     if (disparity.empty()) {
         return cv::Mat();
     }
 
-    const cv::Mat validMask = (disparity >= 0.5f);
-    if (cv::countNonZero(validMask) == 0) {
+    const cv::Mat mask = validMask.empty() ? (disparity >= 0.5f) : validMask;
+    if (cv::countNonZero(mask) == 0) {
         return cv::Mat::zeros(disparity.size(), CV_8UC3);
     }
 
     double dmin = 0.0, dmax = 0.0;
-    cv::minMaxLoc(disparity, &dmin, &dmax, nullptr, nullptr, validMask);
+    cv::minMaxLoc(disparity, &dmin, &dmax, nullptr, nullptr, mask);
     if (dmax <= dmin) {
         dmax = dmin + 1.0;
     }
@@ -47,8 +48,37 @@ cv::Mat StereoVisualizer::colorizeDisparity(const cv::Mat& disparity) const {
     cv::Mat norm8u, colored;
     disparity.convertTo(norm8u, CV_8UC1, alpha, beta);
     cv::applyColorMap(norm8u, colored, cv::COLORMAP_TURBO);
-    colored.setTo(cv::Scalar(0, 0, 0), ~validMask);
+    colored.setTo(cv::Scalar(0, 0, 0), ~mask);
     return colored;
+}
+
+bool StereoVisualizer::computeAutoDepthRange(const cv::Mat& depthMap,
+                                             float& outNearM,
+                                             float& outFarM) const {
+    if (depthMap.empty()) {
+        return false;
+    }
+    std::vector<float> zs;
+    zs.reserve(depthMap.total() / 2);
+    for (int r = 0; r < depthMap.rows; ++r) {
+        const float* pz = depthMap.ptr<float>(r);
+        for (int c = 0; c < depthMap.cols; ++c) {
+            const float z = pz[c];
+            if (z > 0.0f && std::isfinite(z)) {
+                zs.push_back(z);
+            }
+        }
+    }
+    if (zs.size() < 16) {
+        return false;
+    }
+    const size_t iLow = zs.size() * 5 / 100;
+    const size_t iHigh = zs.size() * 95 / 100;
+    std::nth_element(zs.begin(), zs.begin() + iLow, zs.end());
+    outNearM = zs[iLow];
+    std::nth_element(zs.begin() + iLow + 1, zs.begin() + iHigh, zs.end());
+    outFarM = std::max(outNearM + 0.02f, zs[iHigh]);
+    return true;
 }
 
 cv::Mat StereoVisualizer::colorizeDepth(const cv::Mat& depthMap,
@@ -62,9 +92,10 @@ cv::Mat StereoVisualizer::colorizeDepth(const cv::Mat& depthMap,
         return cv::Mat::zeros(depthMap.size(), CV_8UC3);
     }
 
+    // 近处偏暖色（高值）、远处偏冷色（低值），直观符合深度热力图习惯
     const double span  = std::max(1e-3, static_cast<double>(farM - nearM));
-    const double alpha = 255.0 / span;
-    const double beta  = -static_cast<double>(nearM) * alpha;
+    const double alpha = -255.0 / span;
+    const double beta  = static_cast<double>(farM) * (255.0 / span);
 
     cv::Mat norm8u, colored;
     depthMap.convertTo(norm8u, CV_8UC1, alpha, beta);

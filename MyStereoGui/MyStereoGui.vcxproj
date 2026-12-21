@@ -98,6 +98,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <QtMoc Include="CalibDialog.h" />
     <QtMoc Include="CalibInfoDialog.h" />
     <QtMoc Include="CameraPreviewDialog.h" />
     <QtMoc Include="ImagePreviewDialog.h" />
@@ -109,6 +110,7 @@
     <ClInclude Include="MvCameraManager.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="CalibDialog.cpp" />
     <ClCompile Include="CalibInfoDialog.cpp" />
     <ClCompile Include="CameraPreviewDialog.cpp" />
     <ClCompile Include="ImagePreviewDialog.cpp" />

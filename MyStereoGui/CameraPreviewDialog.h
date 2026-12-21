@@ -35,6 +35,7 @@ signals:
     void cameraConfigChanged(const QString& leftSerial,
                              const QString& rightSerial,
                              double previewFps);
+    void captureSaved(bool isCalibration);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -42,6 +43,7 @@ protected:
 private slots:
     void onRefreshDevicesClicked();
     void onTogglePreviewClicked();
+    void onCaptureModeChanged(int index);
     void onSaveCaptureClicked();
     void onRefreshTick();
     void onParamTargetChanged(int index);
@@ -59,10 +61,16 @@ private:
         RightOnly = 2
     };
 
+    enum class CaptureMode {
+        Calibration = 0,
+        Object = 1
+    };
+
     void setupUi();
     void populateDeviceCombos(const QString& preferredLeft, const QString& preferredRight);
     void startPreview();
     void updateActionButtonStates();
+    void updateCaptureModeUi();
     void updateParamControlsState();
     void syncUiFromCameraParams();
     void showError(const QString& message);
@@ -88,7 +96,9 @@ private:
     QComboBox* leftCombo_ = nullptr;
     QComboBox* rightCombo_ = nullptr;
     QPushButton* toggleBtn_ = nullptr;
+    QComboBox* captureModeCombo_ = nullptr;
     QPushButton* saveCaptureBtn_ = nullptr;
+    QLabel* captureCountLabel_ = nullptr;
 
     // 调参控制栏
     QComboBox* targetCombo_ = nullptr;
