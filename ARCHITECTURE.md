@@ -21,17 +21,18 @@ MyStereoTest/
 │
 ├── StereoCore/                    # 核心算法静态库（纯 C++20 + OpenCV，无界面/系统弹窗耦合）
 │   ├── AppConfig.{h,cpp}          # 参数结构体 + config.yml 读写 + 数据源路径与图片扫描工具
-│   ├── StereoCalibrator.{h,cpp}   # 单/双目标定、calib_*.yml 读写、立体校正
-│   ├── StereoMatcher.{h,cpp}      # SGBM + 可选 WLS 滤波 + cv::reprojectImageTo3D
-│   ├── StereoVisualizer.{h,cpp}   # applyColorMap 伪彩渲染、绿线拼接图、savePly
+│   ├── StereoCalibrator.{h,cpp}   # 单/双目标定、calib_*.yml 读写、平行/会聚自适应立体校正
+│   ├── StereoMatcher.{h,cpp}      # 全角度粗搜视差窗 + SGBM + WLS 滤波与置信度过滤 + reprojectImageTo3D
+│   ├── StereoVisualizer.{h,cpp}   # 自适应色标/最大深度、applyColorMap、绿线图、边缘跳变过滤 savePly
 │   └── StereoPipeline.{h,cpp}     # 显式标定管理 + 纯内存匹配流水线 + 按需写盘导出
 │
-├── MyStereoGui/                   # Qt 6 桌面主软件（链接 StereoCore + 海康 MVS SDK）
-│   ├── main.cpp
-│   ├── MainWindow.{h,cpp}         # 数据源切换 + 双目标定/运行匹配 + 深度/视差主视图 + 底部摘要条
-│   ├── CalibDialog.{h,cpp}        # 独立双目标定弹窗（目录选择、棋盘格毫米参数、后台标定与结果摘要）
-│   ├── ImageViewWidget.{h,cpp}    # 自适应缩放图像控件（鼠标测距等交互扩展点）
-│   ├── SettingsDialog.{h,cpp}     # 图形化参数设置弹窗（深度着色、点云与 WLS 参数）
+├── MyStereoGui/                   # Qt 6 桌面主软件（core/gui/widgets/opengl/openglwidgets + 海康 MVS SDK）
+│   ├── main.cpp                   # 应用入口与浅色主题样式表
+│   ├── MainWindow.{h,cpp}         # 左侧控制栏 + 右侧「深度图 / 3D 点云」双页视图 + 外部点云拉起
+│   ├── CalibDialog.{h,cpp}        # 独立双目标定弹窗（目录选择、棋盘格毫米参数、后台标定与角点示例图）
+│   ├── ImageViewWidget.{h,cpp}    # 高 DPI 自适应图像控件（5 倍像素放大镜、悬停 3D 与两点测距叠加绘制）
+│   ├── PointCloudWidget.{h,cpp}   # Qt OpenGL 3D 点云预览控件（类 CloudCompare 渐变背景，旋转/平移/缩放）
+│   ├── SettingsDialog.{h,cpp}     # 图形化参数设置弹窗（三项自动开关联动置灰、即时 `?` 提示与 WLS/点云参数）
 │   ├── CalibInfoDialog.{h,cpp}    # 按需打开的标定详情弹窗（K1/D1/K2/D2/R/T）
 │   ├── ImagePreviewDialog.{h,cpp} # 按需打开的图像校验弹窗（立体校正绿线图）
 │   ├── MvCameraManager.{h,cpp}    # 海康 MVS SDK 设备枚举、双通道取流与调参封装
@@ -50,13 +51,14 @@ AppConfig (默认值 / config.yml)
    │
    ▼
 StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
-   ├─ 1. ensureCalibrated()    ──► 优先命中内存缓存，其次 out/calib_cache.yml，否则重新标定
-   ├─ 2. rectifyImagePair()    ──► 校验分辨率一致后执行 cv::remap
+   ├─ 1. loadCalibration()     ──► 优先命中内存缓存，其次 out/calib_data.yml 或 calib_demo.yml
+   ├─ 2. rectifyImagePair()    ──► 校验分辨率一致（含 Tx>0 自动对调），执行 cv::remap
    ├─ 3. cv::resize()          ──► 按 cfg.procWidth 等比缩放，计算 scale
    ├─ 4. StereoMatcher::compute()
-   │      ├─ SGBM (可选 ximgproc WLS 滤波)
+   │      ├─ 1/4 缩图宽范围粗搜 ──► 全角度自动确定 [minDisp, numDisp]
+   │      ├─ SGBM (可选 ximgproc WLS 滤波 + 置信度过滤)
    │      └─ cv::reprojectImageTo3D(Qscaled) ──► points3D (CV_32FC3) + depthMap (CV_32FC1)
-   └─ 5. StereoVisualizer      ──► depthColorBgr / dispColorBgr（纯内存返回，不写硬盘）
+   └─ 5. StereoVisualizer      ──► depthColorBgr（自动/手动色标）与 dispColorBgr（纯内存返回）
 ```
 
 - **Qt 界面**：标定与匹配严格分离——点击「双目标定」显式生成当前数据源的默认标定（`out/calib_data.yml` 或 `out/calib_demo.yml`），点击「运行双目匹配」只复用已加载的默认标定；点击「导出到 out/」时才写入 PNG 与 `cloud.ply`。
@@ -83,8 +85,8 @@ StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
 
 ## 4. 常见新功能扩展清单（给未来 AI 参考）
 
-### 4.1 接入双目相机（已接入海康 MVS 双目实时预览，后续可扩展直接测距）
-1. 当前已通过 `MyStereoGui/MvCameraManager.{h,cpp}` 封装海康 MVS SDK（枚举、按序列号连接、GigE 最佳包长、帧率限制、曝光/增益/白平衡控制），并在 `MyStereoGui/CameraPreviewDialog.{h,cpp}` 实现双目实时预览与无损 PNG 原图抓拍（保存到 `out/captures/{left,right}/`），同时保持 `StereoCore/` 纯 C++20 + OpenCV 零外部相机 SDK 依赖。
+### 4.1 接入双目相机（已接入海康 MVS 双目实时预览与分类抓拍，后续可扩展直接测距）
+1. 当前已通过 `MyStereoGui/MvCameraManager.{h,cpp}` 封装海康 MVS SDK（枚举、按序列号连接、GigE 最佳包长、帧率限制、曝光/增益/白平衡控制），并在 `MyStereoGui/CameraPreviewDialog.{h,cpp}` 实现双目实时预览与无损 PNG 原图分类抓拍（标定图写入 `data/calib/{left,right}/calib_*.png`，实物图写入 `data/test/{left,right}/obj_*.png`），同时保持 `StereoCore/` 纯 C++20 + OpenCV 零外部相机 SDK 依赖。
 2. 后续如需在预览窗口直接触发「采集并计算深度」：通过 `leftChannel_.copyLatestRawBgr(frameL)` 和 `rightChannel_.copyLatestRawBgr(frameR)` 拿到 `(frameL, frameR)` 后直接送入 `pipeline_.processPair(frameL, frameR, cfg, "camera", out, err)` 即可。
    - 注意：`StereoCalibrator::rectifyImagePair` 会检查图像尺寸是否等于 `calib.imgSize`，使用相机分辨率计算深度前需先用对应分辨率拍标定图并重标定。
 
@@ -93,9 +95,10 @@ StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
 2. 在 `StereoCore/StereoMatcher.{h,cpp}` 中新增对应匹配分支或内部辅助方法，保持输入 `(smallL, smallR, calib, scale, params)` 和输出 `StereoResult` 结构不变。
 3. 在 `MyStereoGui/MainWindow.{h,cpp}` 顶部工具栏补充对应控件即可，其余模块无需改动。
 
-### 4.3 界面鼠标点击/框选测距
-1. `MyStereoGui/ImageViewWidget.{h,cpp}` 已封装图像显示与缩放；在此重写 `mouseMoveEvent` / `mousePressEvent`，将控件坐标换算回 `sourcePixmap_` 原图像素坐标 `(row, col)` 并发出信号。
-2. `MainWindow` 收到 `(row, col)` 后，直接从 `lastFrame_.stereo.points3D.at<cv::Vec3f>(row, col)` 读取 `(X, Y, Z)`，两点距离即 `cv::norm(ptA - ptB)`。
+### 4.3 界面鼠标悬停读 3D 与两点测距（已实现，可在此继续扩展框选/多段测距）
+1. `MyStereoGui/ImageViewWidget.{h,cpp}` 已实现像素级坐标映射、5 倍清晰像素放大镜、悬停与点击信号（`pixelHovered` / `pixelClicked`）以及两点连线与虚线预览绘制。
+2. `MainWindow` 收到像素坐标后直接读取 `lastFrame_.stereo.points3D.at<cv::Vec3f>(y, x)` 计算真实空间距离（`<1 m` 显示 `mm`，`≥1 m` 显示 `m`）。
+3. `MyStereoGui/PointCloudWidget.{h,cpp}` 基于 `QOpenGLWidget` 直接渲染内存点云，后续如需扩展 3D 坐标轴或视角预设可在此追加。
 
 ### 4.4 修改工程文件的注意事项
 - **Qt MOC 规则**：`MyStereoGui/` 下任何带 `Q_OBJECT` 宏的头文件，在 `MyStereoGui.vcxproj` 中必须登记为 `<QtMoc Include="..." />`（不能用 `<ClInclude>`），否则链接会报找不到 `staticMetaObject`。
