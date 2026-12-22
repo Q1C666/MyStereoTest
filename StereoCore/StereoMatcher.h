@@ -13,14 +13,10 @@
 
 // 立体匹配与三维测距输出
 struct StereoResult {
-    cv::Mat disparity;          // CV_32FC1：视差图（像素），<=0 表示无效
+    cv::Mat disparity;          // CV_32FC1：视差图（像素；有效区以 depthMap > 0 为准，会聚模式允许负视差）
     cv::Mat depthMap;           // CV_32FC1：深度图 Z（米），<=0 表示无效
     cv::Mat points3D;           // CV_32FC3：每像素 (X, Y, Z) 相机坐标系 3D 坐标（米）
 
-    double focalPx = 0.0;       // 缩放后的等效焦距 f（像素）
-    double cxPx = 0.0;          // 缩放后的光心 x（像素）
-    double cyPx = 0.0;          // 缩放后的光心 y（像素）
-    double baselineM = 0.0;     // 物理基线 B（米）
     double validRatioPct = 0.0; // 有效像素百分比（%）
     double medianDepthM = 0.0;  // 有效深度中位数（米）
     int usedMinDisp = 0;        // 实际使用的最小视差起点（会聚双目自动估计）

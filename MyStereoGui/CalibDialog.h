@@ -27,6 +27,9 @@ public:
                 QWidget* parent = nullptr);
     ~CalibDialog() override;
 
+public slots:
+    void reject() override;
+
 signals:
     void calibrationCompleted(const StereoCalibData& calib,
                               cv::Size boardSize,

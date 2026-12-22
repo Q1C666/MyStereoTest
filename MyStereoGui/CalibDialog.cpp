@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <exception>
 
 CalibDialog::CalibDialog(const AppConfig& cfg,
                          const StereoCalibData* existingCalib,
@@ -247,6 +248,13 @@ void CalibDialog::joinWorker() {
     }
 }
 
+void CalibDialog::reject() {
+    if (isCalibrating_) {
+        return;
+    }
+    QDialog::reject();
+}
+
 void CalibDialog::closeEvent(QCloseEvent* event) {
     if (isCalibrating_) {
         event->ignore();
@@ -390,10 +398,20 @@ void CalibDialog::onRunCalibrationClicked() {
     QPointer<CalibDialog> self(this);
     workerThread_ = std::thread([this, self, dirL, dirR, boardSize, squareSizeM, cachePath]() {
         StereoCalibData outCalib;
-        std::string errMsg;
-        StereoCalibrator calibrator(boardSize, squareSizeM);
-        const bool ok = calibrator.calibrateAndSave(dirL, dirR, cachePath, outCalib, errMsg);
-        const QString errQt = QString::fromLocal8Bit(errMsg.c_str());
+        bool ok = false;
+        QString errQt;
+        try {
+            std::string errMsg;
+            StereoCalibrator calibrator(boardSize, squareSizeM);
+            ok = calibrator.calibrateAndSave(dirL, dirR, cachePath, outCalib, errMsg);
+            errQt = QString::fromLocal8Bit(errMsg.c_str());
+        } catch (const std::exception& e) {
+            ok = false;
+            errQt = QString::fromLocal8Bit(e.what());
+        } catch (...) {
+            ok = false;
+            errQt = QStringLiteral(u"标定过程发生未知异常");
+        }
 
         QMetaObject::invokeMethod(this, [self, ok, outCalib, boardSize, squareSizeM, errQt]() {
             if (!self) {

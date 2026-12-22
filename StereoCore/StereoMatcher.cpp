@@ -10,6 +10,15 @@
 #include <cmath>
 #include <vector>
 
+namespace {
+
+// OpenCV StereoSGBM 要求 numDisparities 严格小于图像宽度，否则触发无符号下溢内存崩溃
+int maxSafeNumDisp(int cols) {
+    return std::max(16, ((cols - 32) / 16) * 16);
+}
+
+}  // namespace
+
 void StereoMatcher::ensureMatchers(const MatcherParams& params, int minDisp, int numDisp) {
     if (initialized_ && params == cachedParams_ &&
         minDisp == cachedMinDisp_ && numDisp == cachedNumDisp_) {
@@ -58,14 +67,22 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
                                             int manualNumDisp,
                                             int& outMinDisp,
                                             int& outNumDisp) {
+    const int maxFullNum = maxSafeNumDisp(grayL.cols);
+
     // 缩小到 1/4（约 350 px 宽）做宽视差粗搜，耗时约 10~25 ms，同时兼容平行近/远景与任意会聚夹角
     constexpr double kCoarseScale = 0.25;
     cv::Mat cL, cR;
     cv::resize(grayL, cL, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
     cv::resize(grayR, cR, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
 
+    if (cL.cols < 48) {
+        outNumDisp = std::clamp(manualNumDisp, 16, maxFullNum);
+        outMinDisp = isConvergent ? -((outNumDisp / 2) / 16) * 16 : 0;
+        return;
+    }
+
     // SGBM 要求 numDisparities 严格小于图像宽度，按粗图实际宽度动态封顶防止小图内存溢出
-    const int maxCoarseNum = std::max(16, ((cL.cols - 32) / 16) * 16);
+    const int maxCoarseNum = maxSafeNumDisp(cL.cols);
     const int cNum = std::min(304, maxCoarseNum);
     const int cMin = isConvergent ? -((cNum / 2) / 16) * 16 : 0;
     const int cBs = 5;
@@ -101,8 +118,8 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
     }
 
     if (validDisps.size() < 64) {
-        outNumDisp = manualNumDisp;
-        outMinDisp = isConvergent ? -(manualNumDisp / 2 / 16) * 16 : 0;
+        outNumDisp = std::clamp(manualNumDisp, 16, maxFullNum);
+        outMinDisp = isConvergent ? -((outNumDisp / 2) / 16) * 16 : 0;
         return;
     }
 
@@ -117,7 +134,6 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
     std::nth_element(validDisps.begin() + iMid + 1, validDisps.begin() + iHigh, validDisps.end());
     const float dHigh = validDisps[iHigh];
 
-    const int maxFullNum = std::max(16, ((grayL.cols - 32) / 16) * 16);
     const int safeMaxNum = std::min(384, maxFullNum);
 
     if (autoNumDisp) {
@@ -171,6 +187,7 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
             grayL, grayR, Qscaled, calib.isConvergent,
             safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp);
     }
+    numDisp = std::clamp(numDisp, 16, maxSafeNumDisp(grayL.cols));
     ensureMatchers(safeParams, minDisp, numDisp);
 
     StereoResult result;
@@ -208,11 +225,6 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
         cv::erode(insideLeft, insideLeft, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5)));
         validMask &= insideLeft;
     }
-
-    result.focalPx   = calib.P1.at<double>(0, 0) * scale;
-    result.cxPx      = calib.P1.at<double>(0, 2) * scale;
-    result.cyPx      = calib.P1.at<double>(1, 2) * scale;
-    result.baselineM = calib.baselineM;
 
     cv::reprojectImageTo3D(result.disparity, result.points3D, Qscaled, false, CV_32F);
     cv::extractChannel(result.points3D, result.depthMap, 2);

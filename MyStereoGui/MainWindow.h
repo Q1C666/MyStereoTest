@@ -58,6 +58,7 @@ private:
     void applyConfigToUi(const AppConfig& cfg);
     AppConfig buildConfigFromUi() const;
     void reloadDatasetState();
+    void resetFrameState();
     void refreshTestPairRange();
     void updatePairPreview();
     void updateCalibStatusUi();

@@ -33,26 +33,6 @@ bool StereoPipeline::loadCalibration(const std::string& cachePath,
     return true;
 }
 
-bool StereoPipeline::runCalibration(const std::string& calibDirL,
-                                    const std::string& calibDirR,
-                                    cv::Size boardSize,
-                                    float squareSizeM,
-                                    const std::string& cachePath,
-                                    StereoCalibData& outCalib,
-                                    std::string& errorMsg) {
-    StereoCalibData nextCalib;
-    StereoCalibrator calibrator(boardSize, squareSizeM);
-    if (!calibrator.calibrateAndSave(calibDirL, calibDirR, cachePath, nextCalib, errorMsg)) {
-        return false;
-    }
-
-    cachedCalib_ = std::move(nextCalib);
-    cachedCachePath_ = cachePath;
-    hasCalib_ = true;
-    outCalib = cachedCalib_;
-    return true;
-}
-
 void StereoPipeline::setCalibration(const StereoCalibData& calib, const std::string& cachePath) {
     cachedCalib_ = calib;
     cachedCachePath_ = cachePath;
@@ -116,7 +96,7 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
         return false;
     }
 
-    const int safeProcWidth = std::max(64, cfg.procWidth);
+    const int safeProcWidth = std::max(192, cfg.procWidth);
     const double scale = static_cast<double>(safeProcWidth) / static_cast<double>(rectL.cols);
 
     cv::Mat smallL, smallR;
@@ -129,23 +109,25 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
     out.rectSmallL     = smallL;
     out.rectSmallR     = smallR;
 
+    const DepthStats depthStats = visualizer_.computeDepthStats(out.stereo.depthMap);
     float nearM = cfg.depthNearM;
     float farM  = cfg.depthFarM;
     bool autoUsed = false;
-    if (cfg.autoDepthRange && visualizer_.computeAutoDepthRange(out.stereo.depthMap, nearM, farM)) {
+    if (cfg.autoDepthRange && depthStats.valid) {
+        nearM = depthStats.p05M;
+        farM  = depthStats.p95M;
         autoUsed = true;
     }
-    const cv::Mat validDepthMask = (out.stereo.depthMap > 0.0f);
-    out.dispColorBgr   = visualizer_.colorizeDisparity(out.stereo.disparity, validDepthMask);
-    out.depthColorBgr  = visualizer_.colorizeDepth(out.stereo.depthMap, nearM, farM);
+    out.depthColorBgr      = visualizer_.colorizeDepth(out.stereo.depthMap, nearM, farM);
     out.usedAutoDepthRange = autoUsed;
-    out.usedDepthNearM = nearM;
-    out.usedDepthFarM  = farM;
-    out.rawSize        = rawL.size();
-    out.procSize       = smallL.size();
-    out.pairName       = pairName;
-    out.calibFromCache = loadedFromCache;
-    out.elapsedSec     = std::chrono::duration<double>(
+    out.usedDepthNearM     = nearM;
+    out.usedDepthFarM      = farM;
+    out.autoMaxCloudDepthM = depthStats.valid ? depthStats.autoMaxCloudM : 0.0f;
+    out.rawSize            = rawL.size();
+    out.procSize           = smallL.size();
+    out.pairName           = pairName;
+    out.calibFromCache     = loadedFromCache;
+    out.elapsedSec         = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - tStart).count();
 
     return true;
@@ -196,16 +178,18 @@ bool StereoPipeline::exportOutputs(const std::string& outDir,
 
     const fs::path base(outDir);
     const cv::Mat rectPair = visualizer_.makeRectifiedPair(frame.rectSmallL, frame.rectSmallR);
+    const cv::Mat dispColorBgr = visualizer_.colorizeDisparity(
+        frame.stereo.disparity, frame.stereo.depthMap > 0.0f);
 
     if (!cv::imwrite((base / "rectified_pair.png").string(), rectPair) ||
-        !cv::imwrite((base / "disparity.png").string(), frame.dispColorBgr) ||
+        !cv::imwrite((base / "disparity.png").string(), dispColorBgr) ||
         !cv::imwrite((base / "depth.png").string(), frame.depthColorBgr)) {
         errorMsg = "写入结果图片到 " + outDir + " 失败";
         return false;
     }
 
-    const float maxCloudM = cfg.autoMaxCloudDepth
-        ? visualizer_.computeAutoMaxCloudDepth(frame.stereo.depthMap, cfg.maxCloudDepthM)
+    const float maxCloudM = (cfg.autoMaxCloudDepth && frame.autoMaxCloudDepthM > 0.0f)
+        ? frame.autoMaxCloudDepthM
         : cfg.maxCloudDepthM;
     outCloudCount = visualizer_.savePly(
         (base / "cloud.ply").string(),

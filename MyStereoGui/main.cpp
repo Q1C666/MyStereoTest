@@ -23,7 +23,7 @@ void applyCleanLightTheme(QApplication& app) {
             font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
             font-size: 12.5px;
         }
-        QFrame#sidePanel, QFrame#bottomBar, QFrame#camCtrlBar, QFrame.card, QFrame.camCard, QFrame#depthLegendCard {
+        QFrame#sidePanel, QFrame#camCtrlBar, QFrame.card, QFrame.camCard, QFrame#depthLegendCard {
             background-color: #FFFFFF;
             border: 1px solid #E5E7EB;
             border-radius: 8px;
@@ -33,12 +33,6 @@ void applyCleanLightTheme(QApplication& app) {
             border: none;
             max-height: 1px;
             min-height: 1px;
-        }
-        QFrame.dividerV {
-            background-color: #E5E7EB;
-            border: none;
-            max-width: 1px;
-            min-width: 1px;
         }
         QFrame.paramChip {
             background-color: #F9FAFB;

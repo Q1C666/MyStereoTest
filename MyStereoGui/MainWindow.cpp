@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -562,6 +563,32 @@ void MainWindow::reloadDatasetState() {
     updatePairPreview();
 }
 
+void MainWindow::resetFrameState() {
+    hasValidFrame_ = false;
+    cloudExportedForFrame_ = false;
+    lastFrame_ = StereoFrameOutput{};
+    exportBtn_->setEnabled(false);
+    clearMeasurement();
+    depthView_->clearImage(QStringLiteral(u"点击左侧“运行双目匹配”生成深度图"));
+    cloudView_->clearCloud();
+    updateDepthLegend(0.0f, 0.0f, false);
+
+    sumValidRatio_->setText(QStringLiteral(u"--"));
+    sumMedianDepth_->setText(QStringLiteral(u"--"));
+    sumResolution_->setText(QStringLiteral(u"--"));
+    sumElapsed_->setText(QStringLiteral(u"--"));
+
+    imageTabs_->setTabText(
+        0, cfg_.autoDepthRange
+            ? QStringLiteral(u"深度图（自动色标）")
+            : QStringLiteral(u"深度图（%1~%2 m）").arg(cfg_.depthNearM, 0, 'f', 2).arg(cfg_.depthFarM, 0, 'f', 2));
+    imageTabs_->setTabText(1, QStringLiteral(u"3D 点云"));
+    cloudBar_->setText(QStringLiteral(u"左键旋转 | 右键/中键平移 | 滚轮缩放 | 双击复位"));
+    if (rectDialog_) {
+        rectDialog_->setImageBgr(cv::Mat(), QString());
+    }
+}
+
 void MainWindow::onDatasetChanged(int) {
     if (isRunning_) {
         return;
@@ -569,6 +596,7 @@ void MainWindow::onDatasetChanged(int) {
     cfg_.datasetDir = datasetCombo_->currentData().toString().toStdString();
     useCustomPair_ = false;
     cfg_.saveToFile(cfg_.configPath());
+    resetFrameState();
     reloadDatasetState();
 }
 
@@ -633,6 +661,7 @@ void MainWindow::onRunClicked() {
     isRunning_ = true;
     datasetCombo_->setEnabled(false);
     calibBtn_->setEnabled(false);
+    calibDlgBtn_->setEnabled(false);
     runBtn_->setEnabled(false);
     errorBanner_->hide();
     showStatus(QStringLiteral(u"正在计算中，请稍候..."));
@@ -646,22 +675,30 @@ void MainWindow::onRunClicked() {
         RunResult res;
         std::string errorMsg;
 
-        if (customMode) {
-            const cv::Mat rawL = cv::imread(pathL);
-            const cv::Mat rawR = cv::imread(pathR);
-            if (rawL.empty() || rawR.empty()) {
-                errorMsg = "自定义左右图读取失败，请重新选择图片";
+        try {
+            if (customMode) {
+                const cv::Mat rawL = cv::imread(pathL);
+                const cv::Mat rawR = cv::imread(pathR);
+                if (rawL.empty() || rawR.empty()) {
+                    res.errorMsg = QStringLiteral(u"自定义左右图读取失败，请重新选择图片");
+                } else {
+                    const std::string pairName =
+                        fs::path(pathL).filename().string() + " <-> " +
+                        fs::path(pathR).filename().string();
+                    res.ok = pipeline_.processPair(rawL, rawR, runCfg, pairName, res.frame, errorMsg, false);
+                }
             } else {
-                const std::string pairName =
-                    fs::path(pathL).filename().string() + " <-> " +
-                    fs::path(pathR).filename().string();
-                res.ok = pipeline_.processPair(rawL, rawR, runCfg, pairName, res.frame, errorMsg, false);
+                res.ok = pipeline_.processTestPair(runCfg, res.frame, errorMsg, false);
             }
-        } else {
-            res.ok = pipeline_.processTestPair(runCfg, res.frame, errorMsg, false);
+        } catch (const std::exception& e) {
+            res.ok = false;
+            res.errorMsg = QString::fromLocal8Bit(e.what());
+        } catch (...) {
+            res.ok = false;
+            res.errorMsg = QStringLiteral(u"立体匹配过程发生未知异常");
         }
 
-        if (!res.ok) {
+        if (!res.ok && res.errorMsg.isEmpty()) {
             res.errorMsg = QString::fromLocal8Bit(errorMsg.c_str());
         }
 
@@ -677,6 +714,7 @@ void MainWindow::applyResult(const RunResult& res) {
     isRunning_ = false;
     datasetCombo_->setEnabled(true);
     calibBtn_->setEnabled(true);
+    calibDlgBtn_->setEnabled(true);
     runBtn_->setEnabled(true);
 
     if (!res.ok) {
@@ -704,8 +742,8 @@ void MainWindow::applyResult(const RunResult& res) {
                   .arg(lastFrame_.usedDepthNearM, 0, 'f', depthPrec)
                   .arg(lastFrame_.usedDepthFarM, 0, 'f', depthPrec));
 
-    const float maxCloudM = cfg_.autoMaxCloudDepth
-        ? pipeline_.visualizer().computeAutoMaxCloudDepth(lastFrame_.stereo.depthMap, cfg_.maxCloudDepthM)
+    const float maxCloudM = (cfg_.autoMaxCloudDepth && lastFrame_.autoMaxCloudDepthM > 0.0f)
+        ? lastFrame_.autoMaxCloudDepthM
         : cfg_.maxCloudDepthM;
     const size_t cloudPts = cloudView_->setPointCloud(
         lastFrame_.stereo.points3D,
@@ -805,8 +843,8 @@ void MainWindow::onOpenCloudClicked() {
     if (hasValidFrame_ && !cloudExportedForFrame_) {
         std::error_code ec;
         fs::create_directories(outDir, ec);
-        const float maxCloudM = cfg_.autoMaxCloudDepth
-            ? pipeline_.visualizer().computeAutoMaxCloudDepth(lastFrame_.stereo.depthMap, cfg_.maxCloudDepthM)
+        const float maxCloudM = (cfg_.autoMaxCloudDepth && lastFrame_.autoMaxCloudDepthM > 0.0f)
+            ? lastFrame_.autoMaxCloudDepthM
             : cfg_.maxCloudDepthM;
         const size_t cloudCount = pipeline_.visualizer().savePly(
             plyPath.string(),
@@ -867,6 +905,9 @@ void MainWindow::onOpenSettingsClicked() {
 }
 
 void MainWindow::onShowCalibDialogClicked() {
+    if (isRunning_) {
+        return;
+    }
     if (!calibDialog_) {
         calibDialog_ = new CalibInfoDialog(this);
     }
@@ -965,10 +1006,7 @@ void MainWindow::updateMeasureBar(const QString& hoverSuffix) {
             .arg(formatPoint3D(measure3DPts_[0]));
     } else if (measure3DPts_.size() >= 2) {
         const cv::Vec3f d = measure3DPts_[1] - measure3DPts_[0];
-        const double dist = std::sqrt(
-            static_cast<double>(d[0]) * d[0] +
-            static_cast<double>(d[1]) * d[1] +
-            static_cast<double>(d[2]) * d[2]);
+        const double dist = cv::norm(d);
         prefix = QStringLiteral(u"[测距] 空间距离 %1（ΔX=%2, ΔY=%3, ΔZ=%4）| 右键清除")
             .arg(formatDistance3D(dist))
             .arg(formatDistance3D(std::abs(d[0])))
@@ -1000,11 +1038,7 @@ void MainWindow::onDepthPixelHovered(int x, int y) {
         QString hoverText = QStringLiteral(u"像素 (%1, %2)  %3")
             .arg(x).arg(y).arg(formatPoint3D(pt));
         if (measure3DPts_.size() == 1) {
-            const cv::Vec3f d = pt - measure3DPts_[0];
-            const double dist = std::sqrt(
-                static_cast<double>(d[0]) * d[0] +
-                static_cast<double>(d[1]) * d[1] +
-                static_cast<double>(d[2]) * d[2]);
+            const double dist = cv::norm(pt - measure3DPts_[0]);
             hoverText = QStringLiteral(u"实时距离 %1  |  ").arg(formatDistance3D(dist)) + hoverText;
         }
         updateMeasureBar(hoverText);
@@ -1045,12 +1079,7 @@ void MainWindow::onDepthPixelClicked(int x, int y, Qt::MouseButton button) {
 
     QString overlayLabel;
     if (measure3DPts_.size() == 2) {
-        const cv::Vec3f d = measure3DPts_[1] - measure3DPts_[0];
-        const double dist = std::sqrt(
-            static_cast<double>(d[0]) * d[0] +
-            static_cast<double>(d[1]) * d[1] +
-            static_cast<double>(d[2]) * d[2]);
-        overlayLabel = formatDistance3D(dist);
+        overlayLabel = formatDistance3D(cv::norm(measure3DPts_[1] - measure3DPts_[0]));
     }
     depthView_->setMeasureOverlay(measureImgPts_, overlayLabel);
     updateMeasureBar();

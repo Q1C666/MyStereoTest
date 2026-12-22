@@ -21,7 +21,6 @@ struct StereoFrameOutput {
 
     cv::Mat rectSmallL;        // 缩放后的校正左图（用于按需绘制绿线图与点云着色）
     cv::Mat rectSmallR;        // 缩放后的校正右图
-    cv::Mat dispColorBgr;      // 视差伪彩图
     cv::Mat depthColorBgr;     // 深度伪彩图
 
     cv::Size rawSize;
@@ -32,6 +31,7 @@ struct StereoFrameOutput {
     bool usedAutoDepthRange = false;
     float usedDepthNearM = 0.0f;
     float usedDepthFarM  = 0.0f;
+    float autoMaxCloudDepthM = 0.0f;  // 单次统计得到的 98%×1.2 点云截断深度（<=0 表示无效）
 };
 
 // 双目核心流水线：在内存里持久缓存标定参数、映射表与匹配器实例
@@ -42,15 +42,6 @@ public:
     bool loadCalibration(const std::string& cachePath,
                          StereoCalibData& outCalib,
                          std::string& errorMsg);
-
-    // 显式执行单/双目标定、写入磁盘缓存并设为当前活动标定
-    bool runCalibration(const std::string& calibDirL,
-                        const std::string& calibDirR,
-                        cv::Size boardSize,
-                        float squareSizeM,
-                        const std::string& cachePath,
-                        StereoCalibData& outCalib,
-                        std::string& errorMsg);
 
     // 直接置入已算好的标定结果（如标定弹窗后台完成后同步给主管道）
     void setCalibration(const StereoCalibData& calib, const std::string& cachePath);

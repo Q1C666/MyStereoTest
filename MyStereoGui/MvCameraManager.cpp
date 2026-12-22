@@ -227,6 +227,8 @@ void MvCameraChannel::close() {
 void MvCameraChannel::grabLoop() {
     using Clock = std::chrono::steady_clock;
     auto windowStart = Clock::now();
+    auto lastFrameTime = windowStart;
+    bool hasReceivedFrame = false;
     uint64_t windowFrames = 0;
     double measuredFps = 0.0;
     uint64_t totalFrames = 0;
@@ -237,6 +239,16 @@ void MvCameraChannel::grabLoop() {
         MV_FRAME_OUT frameOut{};
         const int ret = MV_CC_GetImageBuffer(handle_, &frameOut, 500);
         if (ret == static_cast<int>(MV_E_NODATA)) {
+            if (hasReceivedFrame && measuredFps > 0.0) {
+                const auto now = Clock::now();
+                if (std::chrono::duration<double>(now - lastFrameTime).count() >= 2.0) {
+                    measuredFps = 0.0;
+                    windowFrames = 0;
+                    windowStart = now;
+                    std::lock_guard<std::mutex> lock(frameMutex_);
+                    stats_.measuredFps = 0.0;
+                }
+            }
             continue;
         }
         if (ret != MV_OK) {
@@ -254,6 +266,9 @@ void MvCameraChannel::grabLoop() {
         const unsigned int h = frameOut.stFrameInfo.nExtendHeight != 0
                                    ? frameOut.stFrameInfo.nExtendHeight
                                    : frameOut.stFrameInfo.nHeight;
+        const size_t frameBytes = frameOut.stFrameInfo.nFrameLenEx != 0
+                                      ? static_cast<size_t>(frameOut.stFrameInfo.nFrameLenEx)
+                                      : static_cast<size_t>(frameOut.stFrameInfo.nFrameLen);
         totalLostPackets += frameOut.stFrameInfo.nLostPacket;
 
         cv::Mat rawBgr;
@@ -261,15 +276,23 @@ void MvCameraChannel::grabLoop() {
         std::string convErr;
 
         if (w > 0 && h > 0 && frameOut.pBufAddr != nullptr) {
+            const size_t pixelCount = static_cast<size_t>(w) * static_cast<size_t>(h);
             rawBgr.create(static_cast<int>(h), static_cast<int>(w), CV_8UC3);
             if (frameOut.stFrameInfo.enPixelType == PixelType_Gvsp_BGR8_Packed) {
-                std::memcpy(rawBgr.data, frameOut.pBufAddr,
-                            static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
-                convertedOk = true;
+                if (frameBytes >= pixelCount * 3) {
+                    std::memcpy(rawBgr.data, frameOut.pBufAddr, pixelCount * 3);
+                    convertedOk = true;
+                } else {
+                    convErr = "图像帧数据不完整（可能发生 GigE 丢包）";
+                }
             } else if (frameOut.stFrameInfo.enPixelType == PixelType_Gvsp_Mono8) {
-                const cv::Mat gray(static_cast<int>(h), static_cast<int>(w), CV_8UC1, frameOut.pBufAddr);
-                cv::cvtColor(gray, rawBgr, cv::COLOR_GRAY2BGR);
-                convertedOk = true;
+                if (frameBytes >= pixelCount) {
+                    const cv::Mat gray(static_cast<int>(h), static_cast<int>(w), CV_8UC1, frameOut.pBufAddr);
+                    cv::cvtColor(gray, rawBgr, cv::COLOR_GRAY2BGR);
+                    convertedOk = true;
+                } else {
+                    convErr = "图像帧数据不完整（可能发生 GigE 丢包）";
+                }
             } else {
                 MV_CC_PIXEL_CONVERT_PARAM_EX convParam{};
                 convParam.nWidth = w;
@@ -316,6 +339,8 @@ void MvCameraChannel::grabLoop() {
         ++totalFrames;
         ++windowFrames;
         const auto now = Clock::now();
+        lastFrameTime = now;
+        hasReceivedFrame = true;
         const double elapsed = std::chrono::duration<double>(now - windowStart).count();
         if (elapsed >= 0.8) {
             measuredFps = static_cast<double>(windowFrames) / elapsed;
@@ -357,11 +382,6 @@ bool MvCameraChannel::takePreviewIfNewer(uint64_t& inOutSeq,
     inOutSeq = previewSeq_;
     outRgb = latestPreviewRgb_;
     return true;
-}
-
-MvChannelStats MvCameraChannel::stats() const {
-    std::lock_guard<std::mutex> lock(frameMutex_);
-    return stats_;
 }
 
 bool MvCameraChannel::copyLatestRawBgr(cv::Mat& outBgr) const {
@@ -418,10 +438,6 @@ bool MvCameraChannel::readParams(MvCameraParams& out) const {
         out.gainMaxDb = std::max(out.gainMinDb, static_cast<double>(fv.fMax));
     }
 
-    bool fpsEn = true;
-    if (MV_CC_GetBoolValue(handle_, "AcquisitionFrameRateEnable", &fpsEn) == MV_OK) {
-        out.fpsLimitEnabled = fpsEn;
-    }
     if (MV_CC_GetFloatValue(handle_, "AcquisitionFrameRate", &fv) == MV_OK) {
         out.hasFps = true;
         out.fps = fv.fCurValue;

@@ -374,28 +374,33 @@ bool StereoCalibrator::saveCache(const std::string& cachePath, const StereoCalib
     const fs::path parent = fs::path(cachePath).parent_path();
     if (!parent.empty()) {
         fs::create_directories(parent, ec);
+        if (ec) return false;
     }
 
-    cv::FileStorage storage(cachePath, cv::FileStorage::WRITE);
-    if (!storage.isOpened()) return false;
+    try {
+        cv::FileStorage storage(cachePath, cv::FileStorage::WRITE);
+        if (!storage.isOpened()) return false;
 
-    storage << "imgWidth"       << data.imgSize.width;
-    storage << "imgHeight"      << data.imgSize.height;
-    storage << "boardWidth"     << data.boardSize.width;
-    storage << "boardHeight"    << data.boardSize.height;
-    storage << "squareSizeM"    << data.squareSizeM;
-    storage << "validPairCount" << data.validPairCount;
-    storage << "K1"             << data.K1;
-    storage << "D1"             << data.D1;
-    storage << "K2"             << data.K2;
-    storage << "D2"             << data.D2;
-    storage << "R"              << data.R;
-    storage << "T"              << data.T;
-    storage << "rmsL"           << data.rmsL;
-    storage << "rmsR"           << data.rmsR;
-    storage << "stereoRms"      << data.stereoRms;
-    storage << "swapLeftRight"  << (data.swapLeftRight ? 1 : 0);
-    return true;
+        storage << "imgWidth"       << data.imgSize.width;
+        storage << "imgHeight"      << data.imgSize.height;
+        storage << "boardWidth"     << data.boardSize.width;
+        storage << "boardHeight"    << data.boardSize.height;
+        storage << "squareSizeM"    << data.squareSizeM;
+        storage << "validPairCount" << data.validPairCount;
+        storage << "K1"             << data.K1;
+        storage << "D1"             << data.D1;
+        storage << "K2"             << data.K2;
+        storage << "D2"             << data.D2;
+        storage << "R"              << data.R;
+        storage << "T"              << data.T;
+        storage << "rmsL"           << data.rmsL;
+        storage << "rmsR"           << data.rmsR;
+        storage << "stereoRms"      << data.stereoRms;
+        storage << "swapLeftRight"  << (data.swapLeftRight ? 1 : 0);
+        return true;
+    } catch (const cv::Exception&) {
+        return false;
+    }
 }
 
 bool StereoCalibrator::loadCache(const std::string& cachePath, StereoCalibData& data) {

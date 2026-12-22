@@ -22,13 +22,16 @@ void MatcherParams::sanitize() {
 }
 
 std::string AppConfig::projectRoot() const {
+    std::error_code ec;
     for (const char* candidate : {".", "..", "../.."}) {
         const fs::path p(candidate);
-        if (fs::exists(p / "data") || fs::exists(p / "demo_data") || fs::exists(p / "config.yml")) {
-            return fs::weakly_canonical(p).string();
+        if (fs::exists(p / "data", ec) || fs::exists(p / "demo_data", ec) || fs::exists(p / "config.yml", ec)) {
+            const fs::path canon = fs::weakly_canonical(p, ec);
+            return (ec ? p : canon).string();
         }
     }
-    return fs::current_path().string();
+    const fs::path cur = fs::current_path(ec);
+    return ec ? std::string(".") : cur.string();
 }
 
 namespace {
@@ -96,7 +99,7 @@ bool AppConfig::loadFromFile(const std::string& path) {
 
         readIfPresent(storage, "squareSizeM", squareSizeM);
         readIfPresent(storage, "procWidth", procWidth);
-        procWidth = std::max(64, procWidth);
+        procWidth = std::max(192, procWidth);
 
         readBoolIfPresent(storage, "autoNumDisp", matcher.autoNumDisp);
         readIfPresent(storage, "numDisp", matcher.numDisp);
@@ -135,50 +138,59 @@ bool AppConfig::loadFromFile(const std::string& path) {
 }
 
 bool AppConfig::saveToFile(const std::string& path) const {
-    cv::FileStorage storage(path, cv::FileStorage::WRITE);
-    if (!storage.isOpened()) {
+    try {
+        cv::FileStorage storage(path, cv::FileStorage::WRITE);
+        if (!storage.isOpened()) {
+            return false;
+        }
+
+        MatcherParams safeMatcher = matcher;
+        safeMatcher.sanitize();
+
+        storage << "boardWidth"        << boardSize.width;
+        storage << "boardHeight"       << boardSize.height;
+        storage << "squareSizeM"       << squareSizeM;
+        storage << "procWidth"         << std::max(192, procWidth);
+        storage << "autoNumDisp"       << (safeMatcher.autoNumDisp ? 1 : 0);
+        storage << "numDisp"           << safeMatcher.numDisp;
+        storage << "blockSize"         << safeMatcher.blockSize;
+        storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
+        storage << "wlsLambda"         << safeMatcher.wlsLambda;
+        storage << "wlsSigma"          << safeMatcher.wlsSigma;
+        storage << "wlsConfidenceThresh" << safeMatcher.wlsConfidenceThresh;
+        storage << "autoDepthRange"    << (autoDepthRange ? 1 : 0);
+        storage << "depthNearM"        << depthNearM;
+        storage << "depthFarM"         << depthFarM;
+        storage << "autoMaxCloudDepth" << (autoMaxCloudDepth ? 1 : 0);
+        storage << "maxCloudDepthM"    << maxCloudDepthM;
+        storage << "plyStride"         << std::max(1, plyStride);
+        storage << "plyEdgeJumpPct"    << std::clamp(plyEdgeJumpPct, 0.0f, 50.0f);
+        storage << "datasetDir"        << normalizeDatasetDir(datasetDir);
+        storage << "testPairIndex"     << std::max(0, testPairIndex);
+        storage << "forceRecalibrate"  << (forceRecalibrate ? 1 : 0);
+        storage << "leftCameraSerial"  << leftCameraSerial;
+        storage << "rightCameraSerial" << rightCameraSerial;
+        storage << "cameraPreviewFps"  << std::clamp(cameraPreviewFps, 0.5, 60.0);
+
+        return true;
+    } catch (const cv::Exception&) {
         return false;
     }
-
-    MatcherParams safeMatcher = matcher;
-    safeMatcher.sanitize();
-
-    storage << "boardWidth"        << boardSize.width;
-    storage << "boardHeight"       << boardSize.height;
-    storage << "squareSizeM"       << squareSizeM;
-    storage << "procWidth"         << std::max(64, procWidth);
-    storage << "autoNumDisp"       << (safeMatcher.autoNumDisp ? 1 : 0);
-    storage << "numDisp"           << safeMatcher.numDisp;
-    storage << "blockSize"         << safeMatcher.blockSize;
-    storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
-    storage << "wlsLambda"         << safeMatcher.wlsLambda;
-    storage << "wlsSigma"          << safeMatcher.wlsSigma;
-    storage << "wlsConfidenceThresh" << safeMatcher.wlsConfidenceThresh;
-    storage << "autoDepthRange"    << (autoDepthRange ? 1 : 0);
-    storage << "depthNearM"        << depthNearM;
-    storage << "depthFarM"         << depthFarM;
-    storage << "autoMaxCloudDepth" << (autoMaxCloudDepth ? 1 : 0);
-    storage << "maxCloudDepthM"    << maxCloudDepthM;
-    storage << "plyStride"         << std::max(1, plyStride);
-    storage << "plyEdgeJumpPct"    << std::clamp(plyEdgeJumpPct, 0.0f, 50.0f);
-    storage << "datasetDir"        << normalizeDatasetDir(datasetDir);
-    storage << "testPairIndex"     << std::max(0, testPairIndex);
-    storage << "forceRecalibrate"  << (forceRecalibrate ? 1 : 0);
-    storage << "leftCameraSerial"  << leftCameraSerial;
-    storage << "rightCameraSerial" << rightCameraSerial;
-    storage << "cameraPreviewFps"  << std::clamp(cameraPreviewFps, 0.5, 60.0);
-
-    return true;
 }
 
 std::vector<std::string> listImages(const std::string& dir) {
     std::vector<std::string> files;
-    if (!fs::exists(dir)) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || ec) {
         return files;
     }
 
-    for (const auto& entry : fs::directory_iterator(dir)) {
-        if (!entry.is_regular_file()) {
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) {
+            break;
+        }
+        std::error_code entryEc;
+        if (!entry.is_regular_file(entryEc) || entryEc) {
             continue;
         }
         std::string ext = entry.path().extension().string();

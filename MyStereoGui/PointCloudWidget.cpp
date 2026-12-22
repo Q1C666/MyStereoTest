@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace {
 
@@ -76,62 +77,20 @@ size_t PointCloudWidget::setPointCloud(const cv::Mat& points3D,
                                        float maxDepthM,
                                        int stride,
                                        float maxEdgeJumpPct) {
-    vertices_.clear();
-    if (points3D.empty() || colorBgr.empty() || points3D.size() != colorBgr.size()) {
-        vboDirty_ = true;
-        update();
-        return 0;
-    }
-
-    const int safeStride = std::max(1, stride);
-    const float jumpRatio = (maxEdgeJumpPct > 0.0f) ? (maxEdgeJumpPct * 0.01f) : 0.0f;
-    const int rows = points3D.rows;
-    const int cols = points3D.cols;
-    vertices_.reserve(points3D.total() / safeStride);
-
-    std::vector<float> xs, ys, zs;
-    xs.reserve(points3D.total() / safeStride);
-    ys.reserve(points3D.total() / safeStride);
-    zs.reserve(points3D.total() / safeStride);
-
-    size_t seen = 0;
-    for (int r = 0; r < rows; ++r) {
-        const cv::Vec3f* p3 = points3D.ptr<cv::Vec3f>(r);
-        const cv::Vec3f* pUp = (r > 0) ? points3D.ptr<cv::Vec3f>(r - 1) : nullptr;
-        const cv::Vec3f* pDn = (r + 1 < rows) ? points3D.ptr<cv::Vec3f>(r + 1) : nullptr;
-        const cv::Vec3b* pc = colorBgr.ptr<cv::Vec3b>(r);
-        for (int c = 0; c < cols; ++c) {
-            const float z = p3[c][2];
-            if (!(z > 0.0f && std::isfinite(z) && z <= maxDepthM)) continue;
-            if (jumpRatio > 0.0f) {
-                const float maxJump = z * jumpRatio;
-                auto jumps = [&](float zn) { return zn > 0.0f && std::abs(zn - z) > maxJump; };
-                if ((c > 0 && jumps(p3[c - 1][2])) ||
-                    (c + 1 < cols && jumps(p3[c + 1][2])) ||
-                    (pUp && jumps(pUp[c][2])) ||
-                    (pDn && jumps(pDn[c][2]))) {
-                    continue;
-                }
-            }
-            if ((seen++ % safeStride) != 0) continue;
-
-            // 与 savePly 保持一致的右手坐标系 (X右 / Y上 / Z朝观察者)
-            const float vx = p3[c][0];
-            const float vy = -p3[c][1];
-            const float vz = -z;
-            vertices_.push_back(CloudVertex{
-                vx, vy, vz,
-                pc[c][2] / 255.0f,
-                pc[c][1] / 255.0f,
-                pc[c][0] / 255.0f
-            });
-            xs.push_back(vx);
-            ys.push_back(vy);
-            zs.push_back(vz);
-        }
-    }
+    StereoVisualizer vis;
+    vertices_ = vis.extractPointCloud(points3D, colorBgr, maxDepthM, stride, maxEdgeJumpPct);
 
     if (!vertices_.empty()) {
+        std::vector<float> xs, ys, zs;
+        xs.reserve(vertices_.size());
+        ys.reserve(vertices_.size());
+        zs.reserve(vertices_.size());
+        for (const CloudPoint& pt : vertices_) {
+            xs.push_back(pt.x);
+            ys.push_back(pt.y);
+            zs.push_back(pt.z);
+        }
+
         // 用 5%~95% 分位计算稳健包围盒，避免个别飞点把初始相机视野拉飞
         auto quantile = [](std::vector<float>& v, size_t num, size_t den) {
             const size_t idx = std::min(v.size() - 1, v.size() * num / den);
@@ -222,7 +181,7 @@ void PointCloudWidget::uploadPendingCloud() {
     cloudVbo_.bind();
     if (!vertices_.empty()) {
         cloudVbo_.allocate(vertices_.data(),
-                           static_cast<int>(vertices_.size() * sizeof(CloudVertex)));
+                           static_cast<int>(vertices_.size() * sizeof(CloudPoint)));
     } else {
         cloudVbo_.allocate(nullptr, 0);
     }
@@ -279,9 +238,10 @@ void PointCloudWidget::paintGL() {
             cloudVbo_.bind();
             glEnableVertexAttribArray(0);
             glEnableVertexAttribArray(1);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CloudVertex), nullptr);
-            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(CloudVertex),
-                                  reinterpret_cast<void*>(3 * sizeof(float)));
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CloudPoint),
+                                  reinterpret_cast<void*>(offsetof(CloudPoint, x)));
+            glVertexAttribPointer(1, 3, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(CloudPoint),
+                                  reinterpret_cast<void*>(offsetof(CloudPoint, r)));
             glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(vertices_.size()));
             glDisableVertexAttribArray(0);
             glDisableVertexAttribArray(1);

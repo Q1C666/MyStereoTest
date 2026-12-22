@@ -34,5 +34,9 @@ void ImagePreviewDialog::setImageBgr(const cv::Mat& bgr, const QString& caption)
         captionLabel_->setText(caption);
         captionLabel_->show();
     }
-    imageView_->setMatBgr(bgr);
+    if (bgr.empty()) {
+        imageView_->clearImage(QStringLiteral(u"暂无可显示图像"));
+    } else {
+        imageView_->setMatBgr(bgr);
+    }
 }

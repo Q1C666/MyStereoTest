@@ -26,6 +26,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -34,7 +35,7 @@ namespace {
 
 QString formatChannelStatus(const MvChannelStats& st) {
     if (!st.lastError.empty()) {
-        return QString::fromLocal8Bit(st.lastError.c_str());
+        return QString::fromUtf8(st.lastError.c_str());
     }
     if (st.width <= 0 || st.height <= 0) {
         return QStringLiteral(u"等待首帧图像...");
@@ -339,7 +340,7 @@ void CameraPreviewDialog::onRefreshDevicesClicked() {
 
     std::string errMsg;
     if (!enumerateMvDevices(devices_, errMsg)) {
-        showError(QString::fromLocal8Bit(errMsg.c_str()));
+        showError(QString::fromUtf8(errMsg.c_str()));
         devices_.clear();
     } else {
         clearError();
@@ -400,7 +401,7 @@ void CameraPreviewDialog::startPreview() {
     std::string errMsg;
     if (devL) {
         if (!leftChannel_.openAndStart(*devL, fpsCap, errMsg)) {
-            showError(QStringLiteral(u"左相机连接失败：%1").arg(QString::fromLocal8Bit(errMsg.c_str())));
+            showError(QStringLiteral(u"左相机连接失败：%1").arg(QString::fromUtf8(errMsg.c_str())));
             return;
         }
         leftActive_ = true;
@@ -415,7 +416,7 @@ void CameraPreviewDialog::startPreview() {
     if (devR) {
         if (!rightChannel_.openAndStart(*devR, fpsCap, errMsg)) {
             stopPreview();
-            showError(QStringLiteral(u"右相机连接失败：%1").arg(QString::fromLocal8Bit(errMsg.c_str())));
+            showError(QStringLiteral(u"右相机连接失败：%1").arg(QString::fromUtf8(errMsg.c_str())));
             return;
         }
         rightActive_ = true;
@@ -643,7 +644,7 @@ void CameraPreviewDialog::onFpsChanged(double value) {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->setFrameRateLimit(value, errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             return;
         }
     }
@@ -659,7 +660,7 @@ void CameraPreviewDialog::onExposureAutoChanged(bool checked) {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->setExposureAuto(checked, errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             syncUiFromCameraParams();
             return;
         }
@@ -676,7 +677,7 @@ void CameraPreviewDialog::onExposureValueChanged(double value) {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->setExposureTimeUs(value, errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             return;
         }
     }
@@ -691,7 +692,7 @@ void CameraPreviewDialog::onGainAutoChanged(bool checked) {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->setGainAuto(checked, errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             syncUiFromCameraParams();
             return;
         }
@@ -708,7 +709,7 @@ void CameraPreviewDialog::onGainValueChanged(double value) {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->setGainDb(value, errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             return;
         }
     }
@@ -723,7 +724,7 @@ void CameraPreviewDialog::onWhiteBalanceClicked() {
     std::string errMsg;
     for (MvCameraChannel* ch : targetChannels()) {
         if (!ch->triggerWhiteBalanceOnce(errMsg)) {
-            showError(QString::fromLocal8Bit(errMsg.c_str()));
+            showError(QString::fromUtf8(errMsg.c_str()));
             return;
         }
     }
@@ -740,8 +741,8 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
     cv::Mat frameR;
     const bool hasL = leftActive_ && leftChannel_.copyLatestRawBgr(frameL);
     const bool hasR = rightActive_ && rightChannel_.copyLatestRawBgr(frameR);
-    if (!hasL && !hasR) {
-        showError(QStringLiteral(u"当前尚未收到相机图像，请等待出图后再保存。"));
+    if (!hasL || !hasR) {
+        showError(QStringLiteral(u"双目抓拍需要左右相机同时连接并已出图，请确认双路画面均正常后再保存。"));
         return;
     }
 
@@ -763,31 +764,34 @@ void CameraPreviewDialog::onSaveCaptureClicked() {
     const QString relFolder = isCalib ? QStringLiteral(u"data/calib") : QStringLiteral(u"data/test");
 
     QPointer<CameraPreviewDialog> self(this);
-    saveThread_ = std::thread([this, self, hasL, hasR, frameL, frameR, stamp, dirL, dirR, prefix, relFolder, isCalib]() {
+    saveThread_ = std::thread([this, self, frameL, frameR, stamp, dirL, dirR, prefix, relFolder, isCalib]() {
         bool ok = true;
         QString errMsg;
         int savedCount = 0;
 
-        std::error_code ec;
-        if (hasL) {
+        try {
+            std::error_code ec;
             fs::create_directories(dirL, ec);
+            fs::create_directories(dirR, ec);
             const fs::path pathL = fs::path(dirL) / (prefix + stamp + ".png");
+            const fs::path pathR = fs::path(dirR) / (prefix + stamp + ".png");
+
             if (!cv::imwrite(pathL.string(), frameL)) {
                 ok = false;
                 errMsg = QStringLiteral(u"保存左图失败：%1").arg(QString::fromLocal8Bit(pathL.string().c_str()));
-            } else {
-                ++savedCount;
-            }
-        }
-        if (ok && hasR) {
-            fs::create_directories(dirR, ec);
-            const fs::path pathR = fs::path(dirR) / (prefix + stamp + ".png");
-            if (!cv::imwrite(pathR.string(), frameR)) {
+            } else if (!cv::imwrite(pathR.string(), frameR)) {
+                fs::remove(pathL, ec);  // 回滚已写出的左图，避免破坏左右目录一一配对
                 ok = false;
-                errMsg = QStringLiteral(u"保存右图失败：%1").arg(QString::fromLocal8Bit(pathR.string().c_str()));
+                errMsg = QStringLiteral(u"保存右图失败（已回滚左图）：%1").arg(QString::fromLocal8Bit(pathR.string().c_str()));
             } else {
-                ++savedCount;
+                savedCount = 2;
             }
+        } catch (const std::exception& e) {
+            ok = false;
+            errMsg = QString::fromLocal8Bit(e.what());
+        } catch (...) {
+            ok = false;
+            errMsg = QStringLiteral(u"保存抓拍原图时发生未知异常");
         }
 
         const QString fileNameQt = QString::fromStdString(prefix + stamp + ".png");

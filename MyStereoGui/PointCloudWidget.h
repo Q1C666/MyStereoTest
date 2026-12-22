@@ -13,6 +13,8 @@
 #pragma warning(disable : 26439 26495 6294 6201)
 #include <opencv2/core.hpp>
 
+#include "StereoVisualizer.h"
+
 #include <cstddef>
 #include <vector>
 
@@ -35,7 +37,6 @@ public:
     void clearCloud();
     void resetView();
     void setPointSize(float px);
-    size_t pointCount() const { return vertices_.size(); }
 
 protected:
     void initializeGL() override;
@@ -49,14 +50,9 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
 
 private:
-    struct CloudVertex {
-        float x, y, z;
-        float r, g, b;
-    };
-
     void uploadPendingCloud();
 
-    std::vector<CloudVertex> vertices_;
+    std::vector<CloudPoint> vertices_;
     bool glInitialized_ = false;
     bool vboDirty_ = false;
 
