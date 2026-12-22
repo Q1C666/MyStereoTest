@@ -8,6 +8,7 @@
 #include "CameraPreviewDialog.h"
 #include "ImagePreviewDialog.h"
 #include "ImageViewWidget.h"
+#include "PointCloudWidget.h"
 #include "SettingsDialog.h"
 
 #include <opencv2/imgcodecs.hpp>
@@ -173,18 +174,14 @@ void MainWindow::setupUi() {
     {
         addSectionTitle(QStringLiteral(u"匹配与重建"));
 
-        auto* optRow = new QHBoxLayout();
-        optRow->setSpacing(8);
-        wlsCheck_       = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
-        autoDepthCheck_ = new QCheckBox(QStringLiteral(u"自动色标"), sidePanel);
-        optRow->addWidget(wlsCheck_);
-        optRow->addStretch();
-        optRow->addWidget(autoDepthCheck_);
-        sideV->addLayout(optRow);
-
+        auto* runRow = new QHBoxLayout();
+        runRow->setSpacing(8);
         runBtn_ = makeBtn(QStringLiteral(u"运行双目匹配"), nullptr, sidePanel, 34);
         runBtn_->setObjectName(QStringLiteral(u"runBtn"));
-        sideV->addWidget(runBtn_);
+        wlsCheck_ = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
+        runRow->addWidget(runBtn_, 1);
+        runRow->addWidget(wlsCheck_);
+        sideV->addLayout(runRow);
 
         auto* mainOps = new QHBoxLayout();
         mainOps->setSpacing(6);
@@ -274,11 +271,16 @@ void MainWindow::setupUi() {
     imageTabs_ = new QTabWidget(root);
 
     auto* depthPage = new QWidget(imageTabs_);
-    auto* depthPageLayout = new QHBoxLayout(depthPage);
+    auto* depthPageV = new QVBoxLayout(depthPage);
+    depthPageV->setContentsMargins(0, 0, 0, 0);
+    depthPageV->setSpacing(6);
+
+    auto* depthPageLayout = new QHBoxLayout();
     depthPageLayout->setContentsMargins(0, 0, 0, 0);
     depthPageLayout->setSpacing(8);
 
     depthView_ = new ImageViewWidget(depthPage, QStringLiteral(u"点击左侧“运行双目匹配”生成深度图"));
+    depthView_->setPixelInteractionEnabled(true);
     depthPageLayout->addWidget(depthView_, 1);
 
     // 竖向 Turbo 深度色标图例（上暖近、下冷远）
@@ -328,11 +330,51 @@ void MainWindow::setupUi() {
     legV->addWidget(depthLegendFar_);
     legV->addWidget(farTag);
     depthPageLayout->addWidget(legendCard);
+    depthPageV->addLayout(depthPageLayout, 1);
 
-    dispView_ = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击左侧“运行双目匹配”生成视差图"));
+    measureBar_ = new QLabel(QStringLiteral(u"鼠标悬停深度图查看 3D 坐标 | 左键点两点测距 | 右键清除"), depthPage);
+    measureBar_->setStyleSheet(QStringLiteral(
+        u"background-color: #F9FAFB; color: #374151; border: 1px solid #E5E7EB;"
+        u"border-radius: 6px; padding: 4px 10px; font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif;"
+        u"font-size: 11.5px;"));
+    depthPageV->addWidget(measureBar_);
+
+    auto* cloudPage = new QWidget(imageTabs_);
+    auto* cloudPageV = new QVBoxLayout(cloudPage);
+    cloudPageV->setContentsMargins(0, 0, 0, 0);
+    cloudPageV->setSpacing(6);
+
+    cloudView_ = new PointCloudWidget(cloudPage);
+    cloudPageV->addWidget(cloudView_, 1);
+
+    auto* cloudCtrlRow = new QHBoxLayout();
+    cloudCtrlRow->setContentsMargins(0, 0, 0, 0);
+    cloudCtrlRow->setSpacing(8);
+    cloudBar_ = new QLabel(QStringLiteral(u"左键旋转 | 右键/中键平移 | 滚轮缩放 | 双击复位"), cloudPage);
+    cloudBar_->setStyleSheet(QStringLiteral(
+        u"background-color: #F9FAFB; color: #374151; border: 1px solid #E5E7EB;"
+        u"border-radius: 6px; padding: 4px 10px; font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif;"
+        u"font-size: 11.5px;"));
+    auto* ptSizeLbl = new QLabel(QStringLiteral(u"点大小"), cloudPage);
+    auto* ptSizeSpin = new QSpinBox(cloudPage);
+    ptSizeSpin->setRange(1, 8);
+    ptSizeSpin->setValue(2);
+    ptSizeSpin->setFixedHeight(26);
+    ptSizeSpin->setMinimumWidth(56);
+    auto* resetViewBtn = makeBtn(QStringLiteral(u"复位视角"), "secBtn", cloudPage, 26);
+
+    cloudCtrlRow->addWidget(cloudBar_, 1);
+    cloudCtrlRow->addWidget(ptSizeLbl);
+    cloudCtrlRow->addWidget(ptSizeSpin);
+    cloudCtrlRow->addWidget(resetViewBtn);
+    cloudPageV->addLayout(cloudCtrlRow);
+
+    connect(ptSizeSpin, qOverload<int>(&QSpinBox::valueChanged),
+            this, [this](int val) { cloudView_->setPointSize(static_cast<float>(val)); });
+    connect(resetViewBtn, &QPushButton::clicked, cloudView_, &PointCloudWidget::resetView);
 
     imageTabs_->addTab(depthPage, QStringLiteral(u"深度图（自动色标）"));
-    imageTabs_->addTab(dispView_,  QStringLiteral(u"视差图（SGBM）"));
+    imageTabs_->addTab(cloudPage, QStringLiteral(u"3D 点云"));
     rightCol->addWidget(imageTabs_, 1);
 
     shell->addLayout(rightCol, 1);
@@ -349,12 +391,13 @@ void MainWindow::setupUi() {
     connect(calibDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCalibDialogClicked);
     connect(rectDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowRectDialogClicked);
     connect(cameraDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCameraDialogClicked);
-    auto autoSaveToggle = [this](bool) {
+    connect(depthView_, &ImageViewWidget::pixelHovered, this, &MainWindow::onDepthPixelHovered);
+    connect(depthView_, &ImageViewWidget::pixelLeft,    this, &MainWindow::onDepthPixelLeft);
+    connect(depthView_, &ImageViewWidget::pixelClicked, this, &MainWindow::onDepthPixelClicked);
+    connect(wlsCheck_, &QCheckBox::clicked, this, [this](bool) {
         cfg_ = buildConfigFromUi();
         cfg_.saveToFile(cfg_.configPath());
-    };
-    connect(wlsCheck_, &QCheckBox::clicked, this, autoSaveToggle);
-    connect(autoDepthCheck_, &QCheckBox::clicked, this, autoSaveToggle);
+    });
     connect(pairSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
         if (useCustomPair_) {
             useCustomPair_ = false;
@@ -372,7 +415,6 @@ void MainWindow::applyConfigToUi(const AppConfig& cfg) {
     }
     pairSpin_->setValue(std::clamp(cfg.testPairIndex + 1, pairSpin_->minimum(), pairSpin_->maximum()));
     wlsCheck_->setChecked(cfg.matcher.useWlsFilter);
-    autoDepthCheck_->setChecked(cfg.autoDepthRange);
 
     imageTabs_->setTabText(
         0, cfg.autoDepthRange
@@ -385,7 +427,6 @@ AppConfig MainWindow::buildConfigFromUi() const {
     cfg.datasetDir             = datasetCombo_->currentData().toString().toStdString();
     cfg.testPairIndex          = pairSpin_->value() - 1;
     cfg.matcher.useWlsFilter   = wlsCheck_->isChecked();
-    cfg.autoDepthRange         = autoDepthCheck_->isChecked();
     cfg.forceRecalibrate       = false;
     cfg.matcher.sanitize();
     return cfg;
@@ -649,9 +690,9 @@ void MainWindow::applyResult(const RunResult& res) {
     hasValidFrame_ = true;
     cloudExportedForFrame_ = false;
     exportBtn_->setEnabled(true);
+    clearMeasurement();
 
     depthView_->setMatBgr(lastFrame_.depthColorBgr);
-    dispView_->setMatBgr(lastFrame_.dispColorBgr);
     updateDepthLegend(lastFrame_.usedDepthNearM, lastFrame_.usedDepthFarM, true);
     const int depthPrec = (lastFrame_.usedDepthFarM < 2.0f) ? 2 : 1;
     imageTabs_->setTabText(
@@ -663,16 +704,19 @@ void MainWindow::applyResult(const RunResult& res) {
                   .arg(lastFrame_.usedDepthNearM, 0, 'f', depthPrec)
                   .arg(lastFrame_.usedDepthFarM, 0, 'f', depthPrec));
 
-    QString dispTab = lastFrame_.stereo.usedWls
-        ? QStringLiteral(u"视差图（SGBM + WLS")
-        : QStringLiteral(u"视差图（SGBM");
-    if (lastFrame_.calib.isConvergent) {
-        dispTab += QStringLiteral(u" | 视差 [%1, %2]")
-            .arg(lastFrame_.stereo.usedMinDisp)
-            .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp);
-    }
-    dispTab += QStringLiteral(u"）");
-    imageTabs_->setTabText(1, dispTab);
+    const float maxCloudM = cfg_.autoMaxCloudDepth
+        ? pipeline_.visualizer().computeAutoMaxCloudDepth(lastFrame_.stereo.depthMap, cfg_.maxCloudDepthM)
+        : cfg_.maxCloudDepthM;
+    const size_t cloudPts = cloudView_->setPointCloud(
+        lastFrame_.stereo.points3D,
+        lastFrame_.rectSmallL,
+        maxCloudM,
+        cfg_.plyStride,
+        cfg_.plyEdgeJumpPct);
+    imageTabs_->setTabText(1, QStringLiteral(u"3D 点云（%1 点）").arg(static_cast<qulonglong>(cloudPts)));
+    cloudBar_->setText(QStringLiteral(u"共 %1 点 | 最大深度 %2 m | 左键旋转 · 右键/中键平移 · 滚轮缩放 · 双击复位")
+        .arg(static_cast<qulonglong>(cloudPts))
+        .arg(maxCloudM, 0, 'f', 2));
 
     sumValidRatio_->setText(QStringLiteral(u"%1 %").arg(lastFrame_.stereo.validRatioPct, 0, 'f', 1));
     sumMedianDepth_->setText(QStringLiteral(u"%1 m").arg(lastFrame_.stereo.medianDepthM, 0, 'f', 2));
@@ -681,9 +725,11 @@ void MainWindow::applyResult(const RunResult& res) {
         .arg(lastFrame_.procSize.width).arg(lastFrame_.procSize.height));
     sumElapsed_->setText(QStringLiteral(u"%1 秒").arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
-    showStatus(QStringLiteral(u"完成：%1（%2 秒）")
+    showStatus(QStringLiteral(u"完成：%1（%2 秒 | 视差 [%3, %4)）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
-        .arg(lastFrame_.elapsedSec, 0, 'f', 2));
+        .arg(lastFrame_.elapsedSec, 0, 'f', 2)
+        .arg(lastFrame_.stereo.usedMinDisp)
+        .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp));
 
     updateCalibStatusUi();
     if (rectDialog_ && rectDialog_->isVisible()) {
@@ -759,11 +805,14 @@ void MainWindow::onOpenCloudClicked() {
     if (hasValidFrame_ && !cloudExportedForFrame_) {
         std::error_code ec;
         fs::create_directories(outDir, ec);
+        const float maxCloudM = cfg_.autoMaxCloudDepth
+            ? pipeline_.visualizer().computeAutoMaxCloudDepth(lastFrame_.stereo.depthMap, cfg_.maxCloudDepthM)
+            : cfg_.maxCloudDepthM;
         const size_t cloudCount = pipeline_.visualizer().savePly(
             plyPath.string(),
             lastFrame_.stereo.points3D,
             lastFrame_.rectSmallL,
-            cfg_.maxCloudDepthM,
+            maxCloudM,
             cfg_.plyStride,
             cfg_.plyEdgeJumpPct);
         if (cloudCount == 0) {
@@ -871,4 +920,138 @@ void MainWindow::onShowCameraDialogClicked() {
     cameraDialog_->show();
     cameraDialog_->raise();
     cameraDialog_->activateWindow();
+}
+
+namespace {
+
+QString formatDistance3D(double distM) {
+    if (distM < 1.0) {
+        return QStringLiteral(u"%1 mm").arg(distM * 1000.0, 0, 'f', 1);
+    }
+    return QStringLiteral(u"%1 m").arg(distM, 0, 'f', 3);
+}
+
+QString formatPoint3D(const cv::Vec3f& pt) {
+    if (std::abs(pt[2]) < 1.0f) {
+        return QStringLiteral(u"X=%1, Y=%2, Z=%3 mm")
+            .arg(pt[0] * 1000.0f, 0, 'f', 1)
+            .arg(pt[1] * 1000.0f, 0, 'f', 1)
+            .arg(pt[2] * 1000.0f, 0, 'f', 1);
+    }
+    return QStringLiteral(u"X=%1, Y=%2, Z=%3 m")
+        .arg(pt[0], 0, 'f', 3)
+        .arg(pt[1], 0, 'f', 3)
+        .arg(pt[2], 0, 'f', 3);
+}
+
+}  // namespace
+
+void MainWindow::clearMeasurement() {
+    measureImgPts_.clear();
+    measure3DPts_.clear();
+    if (depthView_) {
+        depthView_->clearMeasureOverlay();
+    }
+    updateMeasureBar();
+}
+
+void MainWindow::updateMeasureBar(const QString& hoverSuffix) {
+    if (!measureBar_) {
+        return;
+    }
+    QString prefix;
+    if (measure3DPts_.size() == 1) {
+        prefix = QStringLiteral(u"[测距] 已选起点 A (%1)，左键选终点 B / 右键清除")
+            .arg(formatPoint3D(measure3DPts_[0]));
+    } else if (measure3DPts_.size() >= 2) {
+        const cv::Vec3f d = measure3DPts_[1] - measure3DPts_[0];
+        const double dist = std::sqrt(
+            static_cast<double>(d[0]) * d[0] +
+            static_cast<double>(d[1]) * d[1] +
+            static_cast<double>(d[2]) * d[2]);
+        prefix = QStringLiteral(u"[测距] 空间距离 %1（ΔX=%2, ΔY=%3, ΔZ=%4）| 右键清除")
+            .arg(formatDistance3D(dist))
+            .arg(formatDistance3D(std::abs(d[0])))
+            .arg(formatDistance3D(std::abs(d[1])))
+            .arg(formatDistance3D(std::abs(d[2])));
+    }
+
+    if (prefix.isEmpty() && hoverSuffix.isEmpty()) {
+        measureBar_->setText(QStringLiteral(u"鼠标悬停深度图查看 3D 坐标 | 左键点两点测距 | 右键清除"));
+    } else if (prefix.isEmpty()) {
+        measureBar_->setText(hoverSuffix);
+    } else if (hoverSuffix.isEmpty()) {
+        measureBar_->setText(prefix);
+    } else {
+        measureBar_->setText(prefix + QStringLiteral(u"   |   ") + hoverSuffix);
+    }
+}
+
+void MainWindow::onDepthPixelHovered(int x, int y) {
+    if (!hasValidFrame_ || lastFrame_.stereo.points3D.empty()) {
+        return;
+    }
+    if (y < 0 || y >= lastFrame_.stereo.points3D.rows ||
+        x < 0 || x >= lastFrame_.stereo.points3D.cols) {
+        return;
+    }
+    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(y, x);
+    if (pt[2] > 0.0f && std::isfinite(pt[2])) {
+        QString hoverText = QStringLiteral(u"像素 (%1, %2)  %3")
+            .arg(x).arg(y).arg(formatPoint3D(pt));
+        if (measure3DPts_.size() == 1) {
+            const cv::Vec3f d = pt - measure3DPts_[0];
+            const double dist = std::sqrt(
+                static_cast<double>(d[0]) * d[0] +
+                static_cast<double>(d[1]) * d[1] +
+                static_cast<double>(d[2]) * d[2]);
+            hoverText = QStringLiteral(u"实时距离 %1  |  ").arg(formatDistance3D(dist)) + hoverText;
+        }
+        updateMeasureBar(hoverText);
+    } else {
+        updateMeasureBar(QStringLiteral(u"像素 (%1, %2)  无有效深度").arg(x).arg(y));
+    }
+}
+
+void MainWindow::onDepthPixelLeft() {
+    updateMeasureBar();
+}
+
+void MainWindow::onDepthPixelClicked(int x, int y, Qt::MouseButton button) {
+    if (button == Qt::RightButton) {
+        clearMeasurement();
+        return;
+    }
+    if (button != Qt::LeftButton || !hasValidFrame_ || lastFrame_.stereo.points3D.empty()) {
+        return;
+    }
+    if (y < 0 || y >= lastFrame_.stereo.points3D.rows ||
+        x < 0 || x >= lastFrame_.stereo.points3D.cols) {
+        return;
+    }
+
+    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(y, x);
+    if (!(pt[2] > 0.0f && std::isfinite(pt[2]))) {
+        updateMeasureBar(QStringLiteral(u"该像素无有效深度，请点击有颜色的区域"));
+        return;
+    }
+
+    if (measureImgPts_.size() >= 2) {
+        measureImgPts_.clear();
+        measure3DPts_.clear();
+    }
+    measureImgPts_.push_back(QPoint(x, y));
+    measure3DPts_.push_back(pt);
+
+    QString overlayLabel;
+    if (measure3DPts_.size() == 2) {
+        const cv::Vec3f d = measure3DPts_[1] - measure3DPts_[0];
+        const double dist = std::sqrt(
+            static_cast<double>(d[0]) * d[0] +
+            static_cast<double>(d[1]) * d[1] +
+            static_cast<double>(d[2]) * d[2]);
+        overlayLabel = formatDistance3D(dist);
+    }
+    depthView_->setMeasureOverlay(measureImgPts_, overlayLabel);
+    updateMeasureBar();
 }

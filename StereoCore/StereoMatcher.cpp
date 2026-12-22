@@ -10,8 +10,9 @@
 #include <cmath>
 #include <vector>
 
-void StereoMatcher::ensureMatchers(const MatcherParams& params, int minDisp) {
-    if (initialized_ && params == cachedParams_ && minDisp == cachedMinDisp_) {
+void StereoMatcher::ensureMatchers(const MatcherParams& params, int minDisp, int numDisp) {
+    if (initialized_ && params == cachedParams_ &&
+        minDisp == cachedMinDisp_ && numDisp == cachedNumDisp_) {
         return;
     }
 
@@ -22,7 +23,7 @@ void StereoMatcher::ensureMatchers(const MatcherParams& params, int minDisp) {
 
     leftMatcher_ = cv::StereoSGBM::create(
         minDisp,
-        params.numDisp,
+        numDisp,
         bs,
         8 * cn * bs * bs,
         32 * cn * bs * bs,
@@ -45,22 +46,28 @@ void StereoMatcher::ensureMatchers(const MatcherParams& params, int minDisp) {
 
     cachedParams_ = params;
     cachedMinDisp_ = minDisp;
+    cachedNumDisp_ = numDisp;
     initialized_ = true;
 }
 
-int StereoMatcher::estimateConvergentMinDisp(const cv::Mat& grayL,
-                                             const cv::Mat& grayR,
-                                             const cv::Mat& Qscaled,
-                                             int numDisp) {
-    // 缩小到 1/4（约 350 px 宽）在超宽正负视差带内快速粗搜，耗时约 10~20 ms
+void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
+                                            const cv::Mat& grayR,
+                                            const cv::Mat& Qscaled,
+                                            bool isConvergent,
+                                            bool autoNumDisp,
+                                            int manualNumDisp,
+                                            int& outMinDisp,
+                                            int& outNumDisp) {
+    // 缩小到 1/4（约 350 px 宽）做宽视差粗搜，耗时约 10~25 ms，同时兼容平行近/远景与任意会聚夹角
     constexpr double kCoarseScale = 0.25;
     cv::Mat cL, cR;
     cv::resize(grayL, cL, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
     cv::resize(grayR, cR, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
 
-    // 粗图搜 [-160, +160) 等价于当前缩放图上 [-640, +640) 共 1280 px 的超宽视差范围
-    const int cMin = -160;
-    const int cNum = 320;
+    // SGBM 要求 numDisparities 严格小于图像宽度，按粗图实际宽度动态封顶防止小图内存溢出
+    const int maxCoarseNum = std::max(16, ((cL.cols - 32) / 16) * 16);
+    const int cNum = std::min(304, maxCoarseNum);
+    const int cMin = isConvergent ? -((cNum / 2) / 16) * 16 : 0;
     const int cBs = 5;
     auto coarse = cv::StereoSGBM::create(
         cMin, cNum, cBs, 8 * cBs * cBs, 32 * cBs * cBs, 1, 63, 10, 50, 2,
@@ -79,7 +86,7 @@ int StereoMatcher::estimateConvergentMinDisp(const cv::Mat& grayL,
         const uchar* pl = cL.ptr<uchar>(r);
         const int16_t* pd = disp16.ptr<int16_t>(r);
         for (int c = 0; c < cL.cols; ++c) {
-            if (pl[c] <= 4) continue;
+            if (isConvergent && pl[c] <= 4) continue;
             const float dCoarse = static_cast<float>(pd[c]) / 16.0f;
             if (dCoarse <= static_cast<float>(cMin) + 1.0f) continue;
 
@@ -87,21 +94,55 @@ int StereoMatcher::estimateConvergentMinDisp(const cv::Mat& grayL,
             const double w = q32 * dFull + q33;
             if (w <= 1e-6) continue;
             const double z = q23 / w;
-            if (z > 0.03 && z < 10.0) {
+            if (z > 0.03 && z < 20.0) {
                 validDisps.push_back(dFull);
             }
         }
     }
 
     if (validDisps.size() < 64) {
-        return -(numDisp / 2 / 16) * 16;
+        outNumDisp = manualNumDisp;
+        outMinDisp = isConvergent ? -(manualNumDisp / 2 / 16) * 16 : 0;
+        return;
     }
 
-    const size_t mid = validDisps.size() / 2;
-    std::nth_element(validDisps.begin(), validDisps.begin() + mid, validDisps.end());
-    const float centerDisp = validDisps[mid];
-    const int rawMin = static_cast<int>(std::floor((centerDisp - numDisp * 0.5f) / 16.0f)) * 16;
-    return std::clamp(rawMin, -1024, 1024);
+    // 用 10%~90% 分位抑制弱纹理粗搜尾部的离群噪点，并以中位数为中心定窗
+    const size_t iLow  = validDisps.size() * 10 / 100;
+    const size_t iMid  = validDisps.size() / 2;
+    const size_t iHigh = validDisps.size() * 90 / 100;
+    std::nth_element(validDisps.begin(), validDisps.begin() + iLow, validDisps.end());
+    const float dLow = validDisps[iLow];
+    std::nth_element(validDisps.begin() + iLow + 1, validDisps.begin() + iMid, validDisps.end());
+    const float dMid = validDisps[iMid];
+    std::nth_element(validDisps.begin() + iMid + 1, validDisps.begin() + iHigh, validDisps.end());
+    const float dHigh = validDisps[iHigh];
+
+    const int maxFullNum = std::max(16, ((grayL.cols - 32) / 16) * 16);
+    const int safeMaxNum = std::min(384, maxFullNum);
+
+    if (autoNumDisp) {
+        if (!isConvergent && dHigh <= static_cast<float>(safeMaxNum - 48)) {
+            // 平行双目下若全场景都在 [0, safeMaxNum) 内，固定 minDisp=0 避免裁切远景背景
+            outMinDisp = 0;
+            const int needNum = static_cast<int>(std::ceil((dHigh + 48.0f) / 16.0f)) * 16;
+            outNumDisp = std::clamp(needNum, std::min(128, safeMaxNum), safeMaxNum);
+        } else {
+            const float halfSpan = std::max(dMid - dLow, dHigh - dMid);
+            const float paddedSpan = halfSpan * 2.4f + 64.0f;
+            const int rawNum = static_cast<int>(std::ceil(paddedSpan / 16.0f)) * 16;
+            outNumDisp = std::clamp(rawNum, std::min(128, safeMaxNum), safeMaxNum);
+
+            int rawMin = static_cast<int>(std::floor((dMid - outNumDisp * 0.5f) / 16.0f)) * 16;
+            if (!isConvergent) {
+                rawMin = std::max(0, rawMin);
+            }
+            outMinDisp = std::clamp(rawMin, -1024, 1024);
+        }
+    } else {
+        outNumDisp = std::min(manualNumDisp, maxFullNum);
+        const int rawMin = static_cast<int>(std::floor((dMid - outNumDisp * 0.5f) / 16.0f)) * 16;
+        outMinDisp = isConvergent ? std::clamp(rawMin, -1024, 1024) : 0;
+    }
 }
 
 StereoResult StereoMatcher::compute(const cv::Mat& smallL,
@@ -123,15 +164,19 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
         Qscaled.row(3) = -Qscaled.row(3);
     }
 
-    const int minDisp = calib.isConvergent
-        ? estimateConvergentMinDisp(grayL, grayR, Qscaled, safeParams.numDisp)
-        : 0;
-    ensureMatchers(safeParams, minDisp);
+    int minDisp = 0;
+    int numDisp = safeParams.numDisp;
+    if (calib.isConvergent || safeParams.autoNumDisp) {
+        estimateDisparityWindow(
+            grayL, grayR, Qscaled, calib.isConvergent,
+            safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp);
+    }
+    ensureMatchers(safeParams, minDisp, numDisp);
 
     StereoResult result;
     result.usedWls = safeParams.useWlsFilter;
     result.usedMinDisp = minDisp;
-    result.usedNumDisp = safeParams.numDisp;
+    result.usedNumDisp = numDisp;
 
     cv::Mat disp16s;
     leftMatcher_->compute(grayL, grayR, disp16s);

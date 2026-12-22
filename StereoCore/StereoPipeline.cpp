@@ -204,11 +204,14 @@ bool StereoPipeline::exportOutputs(const std::string& outDir,
         return false;
     }
 
+    const float maxCloudM = cfg.autoMaxCloudDepth
+        ? visualizer_.computeAutoMaxCloudDepth(frame.stereo.depthMap, cfg.maxCloudDepthM)
+        : cfg.maxCloudDepthM;
     outCloudCount = visualizer_.savePly(
         (base / "cloud.ply").string(),
         frame.stereo.points3D,
         frame.rectSmallL,
-        cfg.maxCloudDepthM,
+        maxCloudM,
         cfg.plyStride,
         cfg.plyEdgeJumpPct);
 

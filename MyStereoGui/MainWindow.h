@@ -4,7 +4,9 @@
 // =====================================================================
 
 #include <QMainWindow>
+#include <QPoint>
 #include <QString>
+#include <QVector>
 
 #include <string>
 #include <thread>
@@ -16,6 +18,7 @@ class CalibInfoDialog;
 class CameraPreviewDialog;
 class ImagePreviewDialog;
 class ImageViewWidget;
+class PointCloudWidget;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -40,6 +43,9 @@ private slots:
     void onShowCalibDialogClicked();
     void onShowRectDialogClicked();
     void onShowCameraDialogClicked();
+    void onDepthPixelHovered(int x, int y);
+    void onDepthPixelLeft();
+    void onDepthPixelClicked(int x, int y, Qt::MouseButton button);
 
 private:
     struct RunResult {
@@ -56,6 +62,8 @@ private:
     void updatePairPreview();
     void updateCalibStatusUi();
     void updateDepthLegend(float nearM, float farM, bool valid);
+    void clearMeasurement();
+    void updateMeasureBar(const QString& hoverSuffix = QString());
     void showStatus(const QString& text);
     void applyResult(const RunResult& res);
     void refreshRectDialog();
@@ -68,7 +76,6 @@ private:
     QLabel* sourceBadge_      = nullptr;
     QLabel* pairThumbLabel_   = nullptr;
     QCheckBox* wlsCheck_      = nullptr;
-    QCheckBox* autoDepthCheck_ = nullptr;
     QLabel* calibStatusBadge_ = nullptr;
 
     QPushButton* calibBtn_    = nullptr;
@@ -84,9 +91,11 @@ private:
     // 中央主视图与深度图例
     QTabWidget* imageTabs_       = nullptr;
     ImageViewWidget* depthView_  = nullptr;
-    ImageViewWidget* dispView_   = nullptr;
+    PointCloudWidget* cloudView_ = nullptr;
     QLabel* depthLegendNear_     = nullptr;
     QLabel* depthLegendFar_      = nullptr;
+    QLabel* measureBar_          = nullptr;
+    QLabel* cloudBar_            = nullptr;
 
     // 底部极简摘要条
     QLabel* errorBanner_      = nullptr;
@@ -107,6 +116,8 @@ private:
     bool hasValidFrame_ = false;
     bool cloudExportedForFrame_ = false;
     bool isRunning_ = false;
+    QVector<QPoint> measureImgPts_;
+    QVector<cv::Vec3f> measure3DPts_;
 
     // 自定义选图模式
     bool useCustomPair_ = false;

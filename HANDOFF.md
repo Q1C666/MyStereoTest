@@ -1,87 +1,102 @@
 # MyStereoTest 新对话交接文档（HANDOFF）
 
-> 给下一轮 AI 助手：开始前请先阅读根目录 `README.md`、`ARCHITECTURE.md` 和 `AGENTS.md`，并**务必遵守用户的协作节奏**：**当用户在提问、探讨或描述现象而没有明确下达执行指令时，不要直接改代码或跑写操作，先完整回答问题并列出接下来的具体计划，等用户确认后再动手。**
+> 给下一轮 AI 助手：开始前请先阅读根目录 `README.md`、`ARCHITECTURE.md` 和 `AGENTS.md`，并**务必遵守用户的协作节奏**：**当用户在提问、探讨或描述现象而没有明确下达执行指令时，不要直接改代码或执行写操作，先完整回答问题并列出接下来的具体计划，等用户确认后再动手。**
 
 ---
 
 ## 1. 仓库、分支与硬件现状
 - **工作区路径**：`G:\Code\CPP\MyStereoTest`（解决方案 `MyStereoTest.slnx`，含 `StereoCore`、`MyStereoGui`、`MyStereoTest`）
 - **GitHub 仓库**：`https://github.com/Q1C666/MyStereoTest.git`
-- **当前分支**：`feat/calib-workflow`（从 `main` 切出；`main` 已包含合并后的 `feat/mvs-preview` 提交 `2b770c1`；**未经用户明确同意，不要将 `feat/calib-workflow` 合并回 `main`**）
+- **当前分支**：`feat/calib-workflow`（从 `main` 切出；`main` 停在 `2b770c1`；**未经用户明确同意，不要将 `feat/calib-workflow` 合并回 `main`**）
+- **开发主机硬件**：笔记本配备 **RTX 3060（6 GB 显存）**，具备运行轻量/主流深度学习立体匹配模型（CREStereo / IGEV-Stereo / RAFT-Stereo / FoundationStereo ViT-Small）的条件。
 - **实机双目硬件**：两台海康机器人 **MV-CS200-10GC**（`5472×3648` 2000 万像素 GigE 彩色相机，左 `DA4278831`、右 `DA4278938`）
-  - **关键物理约束**：两台相机安装在**固定死的大夹角内八字会聚支架**上（标定测得光轴夹角 **`60.4°`**、物理基线 **`14.92 cm`**、工作距离约 **`12~25 cm`**），**支架夹角不可调节**。
-  - **现有实拍数据（均被 `.gitignore` 忽略，不入库）**：
-    - `demo_data/{calib,test}/{left,right}/`：原外来示例数据集（24 对 `6×4` / `60 mm` 标定图 + 12 对实景测试图，供命令行回归与平行双目对照）。
-    - `data/{calib,test}/{left,right}/`：实拍目录，目前放入了 11 对手机屏棋盘格标定图（`9×6` / `4.80 mm`）和 10 对实拍实物图（含 OPPO 纯白耳机盒）。
-    - `out/captures/`：用户早期抓拍的 21 对原图（**请勿随意修改或删除**）。
-    - `out/calib_demo.yml` 与 `out/calib_data.yml`：按数据源自动隔离的默认标定档案。
+  - **当前物理姿态**：固定约 **`60.4°`** 内八字会聚支架、物理基线 **`14.92 cm`**；后续目标用于测量**近距离小物件（≤1 m，主要 20~30 cm）**，且**未来可能会调小支架夹角**（几何推荐 `28°~35°`，光轴交点落在 `25~30 cm`）。
+  - **数据与缓存（均被 `.gitignore` 忽略，不入库）**：
+    - `demo_data/{calib,test}/{left,right}/`：平行双目示例集（24 对 `6×4` / `60 mm` 标定图 + 12 对室内 3 m 测试图，命令行回归默认基准）。
+    - `data/{calib,test}/{left,right}/`：实拍目录，含 11 对手机屏棋盘格标定图（`9×6` / `4.80 mm`）和 10 对实物图（含 `pair 1` 银行卡、`pair 9` OPPO 纯白耳机盒）。
+    - `out/calib_demo.yml` 与 `out/calib_data.yml`：按数据源隔离的默认标定档案；每次点击「导出 out/」覆盖写入 `cloud.ply`、`depth.png`、`disparity.png`、`rectified_pair.png`。
 
 ---
 
-## 2. 当前任务目标
-从“离线示例集双目测试平台”演进为面向固定 60° 夹角双目工业相机的**实拍采图 → 独立标定 → 稳定三维重建与点云输出**工作台；目前采图、独立标定与 60° 固定架子立体校正/匹配链路均已打通，核心焦点转入**提升 3D 点云真实形态质量与定量精度验证**。
+## 2. 当前任务定位与核心结论
+- **已完成阶段性验证（标定几何已洗清嫌疑）**：
+  - 用国标银行卡（`85.60 mm × 53.98 mm`）实测导出点云，平面笔直无碗状弯曲，实测长度 **`84.2 mm`**（误差 ~`1.4 mm / 1.6%`），证明 **60° 标定、`Q` 矩阵、极线校正与 3D 重建几何精度已基本过关**。
+- **当前主要方向**：聚焦**提升立体匹配在弱纹理/反光/大夹角小物件上的完整度与质量**（下一步重点评估深度学习立体匹配后端或调整支架夹角），同时保持代码对不同距离与夹角的通用性。
 
 ---
 
-## 3. 本轮已完成内容（已全量编译 0 错误 0 警告并实测通过）
-1. **目录与默认标定档案隔离**
-   - 原 `data/` 迁为 `demo_data/`，新建对称结构的 `data/{calib,test}/{left,right}`；`.gitignore` 同步忽略 `/demo_data/`。
-   - `AppConfig` 新增 `datasetDir`（`"data"` / `"demo_data"`），标定缓存自动隔离为 `out/calib_data.yml` 与 `out/calib_demo.yml`。
-   - `MyStereoTest.exe` 默认面向 `demo_data/` 回归，新增 `--dataset data|demo` 开关。
-2. **双目相机预览窗分类抓拍（`CameraPreviewDialog`）**
-   - 新增「拍摄标定图 / 拍摄实物图」模式切换，分别无损保存至 `data/calib/{left,right}/calib_*.png` 与 `data/test/{left,right}/obj_*.png`，实时显示目标目录已有图对数，并在保存实物图后联动刷新主窗口可选测试对数。
-3. **标定与立体匹配彻底解耦（`StereoPipeline` + 新建 `CalibDialog` + `MainWindow`）**
-   - 新增独立「双目标定」弹窗 `MyStereoGui/CalibDialog.{h,cpp}`（已登记 `<QtMoc>`）：可配置左右标定图目录（自动计数并预警不一致）、内角点列/行数与单格边长（mm 输入）、后台执行标定、展示 RMS/基线/夹角/纠偏提示，并在弹窗内嵌**首对有效标定图的左右角点检测示例图**（黄圈标注 `0` 号首角点）与「放大查看」入口。
-   - 主窗口新增数据源下拉切换、独立「双目标定」按钮与标定状态徽章，移除「强制重标定」勾选框与 `SettingsDialog` 中重复的棋盘格卡片；启动时仅静默加载已有标定不自动跑匹配；未标定时点匹配弹窗引导标定。
-4. **通用高分棋盘格检测与双目方向对齐（`StereoCalibrator`）**
-   - `findCorners()` 升级为三段式通用检测：超 `1280 px` 图像先 `INTER_AREA` 降采样 → 优先经典 `findChessboardCorners(..., ADAPTIVE_THRESH | NORMALIZE_IMAGE | FILTER_QUADS)` → 失败回退 `findChessboardCornersSB` → 映回原图按相邻角点间距自适应窗口做 `cornerSubPix`（超高分图轻度高斯平滑防子像素抖动）。
-   - `calibrateStereo()` 内增加左右角点行列主方向点积对齐，防止对称棋盘格 180° 首尾颠倒。
-5. **固定 60° 大夹角会聚支架全自动适配**
-   - **左右绑反自动纠偏**：标定或加载缓存检测到 `Tx > 0` 时，自动物理对调 `K1/K2`、`D1/D2`、`R=R^T`、`T=-R^T·T` 并记录 `swapLeftRight = true`，`rectifyImagePair()` 自动对调输入帧，无需手动改文件名。
-   - **大夹角自适应会聚校正**：两相机夹角 `>= 10°` 时，用 `undistortPoints` 沿原图边界求投影包围盒，重建统一焦距、共同 `cy` 与对齐光心的 `cx1/cx2` 及精确 `Q` 矩阵；`< 10°` 保持原平行双目 `CALIB_ZERO_DISPARITY + alpha=0` 零回归。
-   - **自动视差窗口（免手工调 `minDisparity`）**：会聚模式下 `StereoMatcher` 先在 `1/4` 缩图上用 ~15 ms 粗搜等效 `[-640, +640)` 超宽正负视差带，锁定物体视差中心并自动设置正式 SGBM 的 `minDisparity`；同步剔除校正梯形黑边外无效像素。
-   - **深度图默认「自动色标」+ 放宽近距下限**：主界面新增默认勾选的「自动色标」（5%~95% 有效深度分位数自适应渲染，近暖远冷），`SettingsDialog` 手动色标/点云深度下限放宽至 `0.02 m / 0.05 m / 0.10 m`。
+## 3. 本轮已完成内容（`Release | x64` 全量编译 0 错误 0 警告并回归通过）
+
+### A. 点云质量与通用自适应算法（`StereoCore`）
+1. **WLS 置信度过滤 + PLY 边缘深度跳变剔除**（已合入前序提交 `b207bd2`）
+   - `StereoMatcher` 启用 WLS 时读取 `wlsFilter_->getConfidenceMap()`，剔除低于 `wlsConfidenceThresh`（默认 `128`，`0` 关闭）的遮挡盲区与弱纹理涂抹假平面。
+   - `StereoVisualizer::savePly()` 增加 4 邻域相对深度跳变检测（`plyEdgeJumpPct` 默认 `2.0%`，按当前深度比例判定，兼顾近距小件与远景），剔除前背景交界拉丝飞点。
+2. **全角度自适应 `minDisp` + 自动视差范围（`autoNumDisp`）**
+   - `StereoMatcher` 将原先仅限 `>=10°` 的会聚粗搜升级为通用 `estimateDisparityWindow()`：无论平行还是任意会聚夹角，均在 `1/4` 缩图上宽范围粗搜，用 `Q` 矩阵做 `0.03~20 m` 物理过滤，再以 `10%~90%` 分位围绕中位数自动定 `[minDisp, numDisp]`（平行远景自动保持 `minDisp=0` 不裁背景，平行近距微距自动前移 `minDisp`，彻底消除未来支架调到 `<10°` 后拍 20~30 cm 物体变全黑的隐患）。
+   - 对粗搜与正式 SGBM 均增加 `numDisparities < cols` 动态封顶保护。
+3. **自动点云最大深度（`autoMaxCloudDepth`）**
+   - `StereoVisualizer::computeAutoMaxCloudDepth()` 按当前帧有效深度 `98%` 分位 × `1.2` 自动截断远处飞点，在「导出 out/」、「打开点云」及内置 3D 预览中统一生效。
+4. **VS 工程 UTF-8 源码编码修复**
+   - `StereoCore.vcxproj` 与 `MyStereoTest.vcxproj` 补齐 `/source-charset:utf-8 /execution-charset:.936`，消除 VS IntelliSense 在无 BOM UTF-8 中文注释下的 135 条连锁假红线。
+
+### B. 桌面工作台交互升级（`MyStereoGui`）
+1. **内置 OpenGL 3D 点云标签页（`PointCloudWidget.{h,cpp}`）**
+   - 借助 Qt 6 自带 `opengl;openglwidgets`（零新增第三方库）实现 GPU VBO 点云预览，采用类 CloudCompare 深蓝竖向渐变背景；支持左键旋转、右键/中键平移、滚轮缩放、双击复位、点大小 `1~8 px` 调节，已适配高 DPI。
+   - 右侧主视图移除冗余的「视差图」标签页，精简为「**深度图**」与「**3D 点云**」两页；当前帧视差窗口 `[min, max)` 合并显示在左侧完成状态条。
+   - 保留「打开点云」按钮（若当前帧未导出会先自动写出 `out/cloud.ply` 再调用系统默认程序如 CloudCompare 打开）。
+2. **深度图鼠标悬停读 3D + 两点直线测距 + 5 倍像素放大镜（`ImageViewWidget` + `MainWindow`）**
+   - 悬停深度图自动在光标旁弹出 `125×125` 圆角 5 倍清晰像素放大镜（正中带十字准星与单像素红框，近边缘自动避让）；
+   - 左键点两点直接绘制测距线与标签（`<1 m` 显示 `mm`，`≥1 m` 显示 `m`），选第二点时带淡淡红白虚线参考线与状态条实时距离预览，右键清除。
+3. **高级参数弹窗精简与联动置灰（`SettingsDialog`）**
+   - 「自动视差范围」「自动色标」「自动点云最大深度」统一收进参数设置，勾选时对应手动输入框与标签自动置灰；「WLS 滤波」移至主栏「运行双目匹配」按钮右侧。
+   - 去掉参数末尾冒号，隐藏长括号解释，在原带注释项旁保留 `13×13` 淡色圆形 `?` 徽标（重写 `enterEvent` 实现鼠标移入即时弹出说明）。
 
 ### 最新回归验证基准（`Release | x64` 0 错误 0 警告）
-- `.\x64\Release\MyStereoTest.exe --no-export`（`demo_data` 平行双目）：`B=19.13 cm` | `RMS=1.329 px` | 有效像素 `81.7%` | 深度中位数 `3.10 m` | 耗时 `0.42 s`。
-- `.\x64\Release\MyStereoTest.exe --dataset data --pair 9 --wls`（实拍 60° 架子 + OPPO 耳机盒）：`B=14.92 cm` | `RMS=0.454 px` | 有效像素 `72.9%` | 深度中位数 `0.16 m` | 中心 3D `(0.087, 0.002, 0.162) m` | 耗时 `0.42 s` | 点云 `211,387` 点。
+- `demo_data` pair 0（SGBM，自动 `[0, 208)`）：有效像素 `68.4%` | 深度中位数 `3.00 m` | 耗时 `0.35 s`。
+- `demo_data` pair 0（WLS `conf>=128`，自动 `[0, 208)`）：有效像素 `54.3%` | 深度中位数 `3.00 m` | 耗时 `0.50 s`。
+- `data` pair 1 银行卡（WLS `conf>=128`，自动 `[-448, -64)`）：有效像素 `31.4%` | 深度中位数 `0.17 m` | 耗时 `0.88 s`。
+- `data` pair 9 耳机盒（WLS `conf>=128`，自动 `[-352, 32)`）：有效像素 `4.7%` | 深度中位数 `0.17 m` | 耗时 `0.98 s`。
 
 ---
 
-## 4. 当前卡住的问题
-虽然 2D 校正绿线对齐良好、纸面指标与 `depth.png` 轮廓看着不错，但**打开导出的 `.ply` 三维点云时观感不理想**，主要表现为两类问题：
-1. **点云表面存在凹凸起伏与弯曲**（平整纸面/光滑盒面有波浪鼓包或整体微弯）。
-2. **有时物体会与背景被判断在同一平面上**（例如耳机盒左上方的白纸背景与盒盖处于同一高度）。
-
-**已定位的四大叠加原因**（目前尚未用基准测试件剥离各自权重）：
-- **60° 大夹角遮挡盲区 + WLS 无置信度过滤**：物体左侧存在较宽的右相机遮挡盲区，且纯白塑料+纯白背景边界对比度弱，WLS 会把附近盒盖的深度平滑“涂抹”进盲区和无纹理区，制造假平面与波浪；`savePly()` 也尚未剔除前景/背景交界的深度跳变拉丝飞点。
-- **纯白光滑反光材质对被动 SGBM 极不友好**：无纹理 + 视角相关高光漂移。
-- **标定数据薄弱**：当前 11 对实拍标定图来自手机屏幕且几乎全挤在画面正中、倾角偏平，在长焦（`f ≈ 6950 px`）+ 60° 大夹角下，镜头边缘畸变 `k1/k2` 与焦距 `f` 约束不足，极易在 3D 空间产生全局平面弯曲或尺度系统偏差。
-- **60° 视角差对传统 SGBM 的固有制约**：左右图透视形变（foreshortening）大，固定窗口块匹配相关性偏弱。
+## 4. 当前卡住的问题 / 已知局限
+1. **传统 SGBM 在 60° 大夹角 + 纯白/光滑反光物件上仍有天然天花板**：
+   - 如纯白耳机盒（`data pair 9`），裸 SGBM 仅能匹配 `18.5%`，开启 `wlsConfidenceThresh=128` 严格去假面后仅剩 `4.7%~7.5%`；调低置信度阈值（如 `0~32`）虽可补密但会重新引入 WLS 涂抹弯曲——本质上是传统 5×5 块匹配无法无中生有，需要在**深度学习立体匹配**或**硬件调整（减小夹角 / 散斑补光）**上治本。
+2. **实物抓拍 PNG 体积较大**：
+   - `5472×3648` 2000 万像素无损 PNG 单张约 `21~23 MB`（`demo_data` JPG 约 `5.7 MB`）；后续可按需把「拍摄实物图」改为 95 质量 JPG（标定图保持无损 PNG）。
+3. **内置 3D 点云兼容性待实机验证**：
+   - `PointCloudWidget` 当前使用 GLSL `#version 120` 兼容上下文（大多数 Windows 驱动直接支持），尚未在用户机器上人工启动目测；若遇黑屏需切换为 OpenGL 3.3 Core + VAO。
 
 ---
 
 ## 5. 踩过的坑与关键经验（下轮避坑必看）
-1. **2000 万像素 + 手机屏摩尔纹直接击穿经典 `findChessboardCorners`**：在 `5472×3648` 原图上直接跑自适应阈值会被屏幕 RGB 子像素网格切碎；先用 `INTER_AREA` 缩到 `<=1280 px` 粗检再回原图 `cornerSubPix` 既抹平摩尔纹又大幅提速（11/11 对全检出）。
-2. **不能把 `findChessboardCornersSB` 放在第一位（会误检复杂背景 + 偶×偶棋盘格 180° 翻转）**：
-   - `demo_data` 背景有一整面木格栅墙，SB 优先会把木条墙误检为 `6×4` 棋盘格，导致单目 RMS 炸到 `16 px`、双目 RMS 炸到 `101~35632 px`！
-   - 正确顺序必须是：**降采样经典 `findChessboardCorners(FILTER_QUADS)` 优先 → SB 兜底 → `calibrateStereo` 内左右角点主方向点积强制对齐**。
-3. **固定 60° 会聚支架绝不能用 `stereoRectify(..., CALIB_ZERO_DISPARITY, 0.0)`**：会把 43° 窄视场镜头旋转 30° 后甩出视口导致中间 70%+ 黑屏；必须按投影包围盒重构 `P1/P2/Q`（`cx1 != cx2`），并允许 SGBM 使用**负 `minDisparity`**（不能硬编码 `disparity >= 0.5f` 清零负视差）。
-4. **物理左右绑反（`Tx > 0`）**：用户实拍时左右相机序列号接反导致 `Tx = +13.2 cm`，已在 `computeRectification()` 与 `rectifyImagePair()` 实现自动检测与物理对调，并兼容旧 `.yml` 缓存。
-5. **MSVC C++20 + OpenCV 4.14 警告/错误**：`cv::Mat_<double>(3,4) << ...` 在 MSVC C++20 下触发 `error C4996`（逗号运算符弃用），应使用 `cv::Mat(cv::Matx34d(...))` / `cv::Mat(cv::Matx44d(...))`。
-6. **链接 `LNK1104`**：当旧 `MyStereoGui.exe` 窗口仍在运行时，MSBuild 链接会报无法打开 `MyStereoGui.exe`，需先关闭正在运行的窗口再编译。
+1. **OpenCV `StereoSGBM` 必须满足 `numDisparities < image.cols`**：
+   - `1400 px` 缩 1/4 后粗图宽仅 `350 px`，若 `cNum = 384 > 350`，OpenCV 内部无符号整数下溢会直接抛出 `Failed to allocate 18446744073709297913 bytes` 崩溃！必须按 `((cols - 32) / 16) * 16` 动态封顶。
+2. **粗搜自动定窗不能用 `2%~98%` 分位**：
+   - 弱纹理/白纸图尾部 2%~5% 存在极端误匹配野点，会直接把 `numDisp` 拉爆到上限并拖偏窗口中心；改用 **`10%~90%` 分位 + 以中位数 `dMid` 为中心**才稳健。
+3. **平行双目远景切忌轻易抬高 `minDisp`**：
+   - 当 `!isConvergent` 且 `dHigh` 未超 `safeMaxNum - 48` 时应固定 `minDisp = 0`，否则会裁掉远景墙面导致 `demo_data` 有效像素骤降。
+4. **Qt/MSBuild 新增 `<QtModules>` 的一次延迟坑**：
+   - 往 `MyStereoGui.vcxproj` 加 `opengl;openglwidgets` 后，首次 MSBuild 运行时 qmake 生成新的 `qtvars.props` 发生在评估之后，首次会报找不到 `QOpenGLBuffer`；**再编一次**即正常通过。
+5. **Qt 6 `QOpenGLWidget::resizeGL(w, h)` 的高 DPI 陷阱**：
+   - `resizeGL` 收到的是逻辑像素，Windows 125%/150% 缩放下 `glViewport` 必须乘以 `devicePixelRatioF()`，否则 3D 画面只挤在左下角。
+6. **Qt `QToolTip` 默认悬停延迟问题**：
+   - 普通 `QLabel::setToolTip` 在 Windows 下延迟较长易被误认为无响应；小问号 `HelpBadge` 通过重写 `enterEvent(QEnterEvent*)` 直接调用 `QToolTip::showText()` 实现移入即显。
+7. **老坑备忘**：
+   - 棋盘格检测维持“降采样经典 `FILTER_QUADS` 优先 → SB 兜底 → 左右方向对齐”；
+   - `StereoCore.vcxproj` / `MyStereoTest.vcxproj` 保持 `/source-charset:utf-8 /execution-charset:.936`；
+   - 链接报 `LNK1104` 是旧 `MyStereoGui.exe` 仍在运行，先关窗口再编译。
 
 ---
 
-## 6. 下一步计划（按优先级推进，动手前先和用户确认）
-1. **明确业务目标与基准对照测试（优先定性，剥离“标定几何误差” vs “材质/算法局限”）**：
-   - 先和用户确认最终要测量的目标物体类型与期望三维精度（厘米级轮廓 vs 毫米级精密测量）。
-   - 用**带清晰印刷图案、已知准确长宽高的哑光硬纸盒**（放在深色/有纹路桌面上）拍 1 对图，对比**关 WLS**与**开 WLS**的点云，定量核验：① 桌面在 3D 空间里平不平；② 盒子真实高度与点云测得高度差多少。
-2. **代码侧低成本止血优化（优先改善点云观感，宁缺毋滥不做假平面）**：
-   - 在 `StereoMatcher` 接入 `wlsFilter_->getConfidenceMap()`，剔除低置信度的遮挡盲区与纯白插值假曲面，并在 `SettingsDialog` 提供可调置信度阈值。
-   - 在 `StereoVisualizer::savePly()` 增加**深度跳变梯度边缘过滤**，消除前景与背景交界处的拉丝飞点。
-3. **夯实标定地基（若基准测试发现平面弯曲或尺寸偏移）**：
-   - 换用**哑光硬质打印棋盘格**（精确量取总宽算单格边长），重拍 **15~20 对**覆盖画面四角、中心及 ±20°~40° 俯仰/侧倾的标定图重新标定。
-4. **按需评估中长期算法/硬件升级**：
-   - 若有纹理物体精度已达标、但业务必须扫纯白光滑件：评估两条路——① 接入轻量级深度学习立体匹配模型（ONNX Runtime 跑 RAFT-Stereo / CREStereo / FoundationStereo 等）；② 硬件增加小型散斑纹理投影灯（工业界解决无纹理双目的标准方案）。
-   - 另可按需补充 `ImageViewWidget` 鼠标悬停/两点交互测距，方便直接在界面上定量验证三维尺寸误差。
+## 6. 下一步计划（按需选择，动手前先和用户确认）
+1. **软件治本：接入深度学习立体匹配后端（重点候选，建议先验效果再接 C++）**
+   - **第 1 步（低成本验货）**：用 Python + ONNX 拿 `data/test/` 里耳机盒（`pair 9`）与银行卡（`pair 1`）的校正图试跑 **CREStereo / IGEV-Stereo / FoundationStereo (ViT-Small)**（注意：必须先按 `estimateDisparityWindow` 估出的视差中心水平平移右图，把 60° 负视差挪进模型擅长的正视差区间，推理后再加回偏移）。
+   - **第 2 步（正式集成，建议用 `/plan` 规划）**：确认效果满意后，在 `StereoCore` 集成 **ONNX Runtime + DirectML**（直接调用笔记本 RTX 3060 6G，免装 CUDA/cuDNN），在界面提供「SGBM / 深度学习」切换。
+2. **硬件与实拍优化（等支架可调后）**
+   - 将两相机总夹角从 `60°` 调至 **`28°~35°`**（光轴交于 `25~30 cm`），并用哑光硬质打印棋盘格重拍 15~20 对多姿态图重标定；
+   - 若仍需稳定扫纯白光滑小件，可评估加装微型散斑纹理投射灯。
+3. **小体量体验打磨（随时可做）**
+   - 将「拍摄实物图」改为 95 质量 JPG 降低单张体积（22 MB → ~4 MB），标定图保持无损 PNG；
+   - 相机预览窗增加「一键拍照并直接匹配」；
+   - 视需要决定是否将稳定的 `feat/calib-workflow` 合并回 `main`（必须经用户明确同意）。

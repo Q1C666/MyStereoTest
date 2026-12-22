@@ -24,6 +24,9 @@
     <QtMoc Include="MainWindow.h">
       <Filter>界面文件 (UI)</Filter>
     </QtMoc>
+    <QtMoc Include="PointCloudWidget.h">
+      <Filter>界面文件 (UI)</Filter>
+    </QtMoc>
     <QtMoc Include="SettingsDialog.h">
       <Filter>界面文件 (UI)</Filter>
     </QtMoc>
@@ -56,6 +59,9 @@
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>
     <ClCompile Include="MvCameraManager.cpp">
+      <Filter>界面文件 (UI)</Filter>
+    </ClCompile>
+    <ClCompile Include="PointCloudWidget.cpp">
       <Filter>界面文件 (UI)</Filter>
     </ClCompile>
     <ClCompile Include="SettingsDialog.cpp">

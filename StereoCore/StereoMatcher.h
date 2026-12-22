@@ -38,15 +38,20 @@ public:
                          const MatcherParams& params);
 
 private:
-    void ensureMatchers(const MatcherParams& params, int minDisp);
-    static int estimateConvergentMinDisp(const cv::Mat& grayL,
-                                         const cv::Mat& grayR,
-                                         const cv::Mat& Qscaled,
-                                         int numDisp);
+    void ensureMatchers(const MatcherParams& params, int minDisp, int numDisp);
+    static void estimateDisparityWindow(const cv::Mat& grayL,
+                                        const cv::Mat& grayR,
+                                        const cv::Mat& Qscaled,
+                                        bool isConvergent,
+                                        bool autoNumDisp,
+                                        int manualNumDisp,
+                                        int& outMinDisp,
+                                        int& outNumDisp);
 
     bool initialized_ = false;
     MatcherParams cachedParams_;
     int cachedMinDisp_ = 0;
+    int cachedNumDisp_ = 0;
     cv::Ptr<cv::StereoSGBM> leftMatcher_;
     cv::Ptr<cv::StereoMatcher> rightMatcher_;
     cv::Ptr<cv::ximgproc::DisparityWLSFilter> wlsFilter_;

@@ -69,7 +69,9 @@ int main(int argc, char** argv) {
               << std::setprecision(2)
               << "  匹配模式 : " << (frame.stereo.usedWls ? "SGBM + WLS 滤波" : "SGBM")
               << " | 宽=" << frame.procSize.width << "x" << frame.procSize.height
-              << " | 视差=" << cfg.matcher.numDisp << " | 块=" << cfg.matcher.blockSize << "\n"
+              << " | 视差=[" << frame.stereo.usedMinDisp << ", "
+              << (frame.stereo.usedMinDisp + frame.stereo.usedNumDisp) << ")"
+              << " | 块=" << cfg.matcher.blockSize << "\n"
               << "  有效像素 : " << std::setprecision(1) << frame.stereo.validRatioPct << " %"
               << " | 深度中位数=" << std::setprecision(2) << frame.stereo.medianDepthM << " m"
               << " | 耗时=" << frame.elapsedSec << " 秒\n";

@@ -11,7 +11,8 @@
 
 // 立体匹配算法参数（后续扩展新算法可在此追加参数字段）
 struct MatcherParams {
-    int numDisp      = 256;     // 视差搜索范围（必须是 16 的正整数倍）
+    bool autoNumDisp = true;    // 是否自动估计视差搜索起点与宽度（同时适配平行与会聚双目）
+    int numDisp      = 256;     // 手动视差搜索范围（必须是 16 的正整数倍）
     int blockSize    = 5;       // 匹配窗口边长（必须是 >= 3 的奇数）
     bool useWlsFilter = false;  // 是否启用 OpenCV ximgproc WLS 边缘引导去噪滤波
     double wlsLambda = 8000.0;  // WLS 平滑正则强度
@@ -38,7 +39,8 @@ struct AppConfig {
     bool autoDepthRange  = true;          // 是否按当前帧 5%~95% 有效深度自动适配伪彩色标
     float depthNearM     = 0.5f;          // 手动深度伪彩最近端（米）
     float depthFarM      = 10.0f;         // 手动深度伪彩最远端（米）
-    float maxCloudDepthM = 6.0f;          // 导出点云保留的最大深度（米）
+    bool autoMaxCloudDepth = true;        // 是否按当前帧 98% 有效深度自动截断远处飞点
+    float maxCloudDepthM = 6.0f;          // 手动导出点云保留的最大深度（米）
     int plyStride        = 2;             // 点云下采样步长（每 N 个有效点保存 1 个）
     float plyEdgeJumpPct = 2.0f;          // 点云边缘深度跳变剔除阈值（占当前深度 %，0=关闭）
 

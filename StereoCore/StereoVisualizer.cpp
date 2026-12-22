@@ -82,6 +82,30 @@ bool StereoVisualizer::computeAutoDepthRange(const cv::Mat& depthMap,
     return true;
 }
 
+float StereoVisualizer::computeAutoMaxCloudDepth(const cv::Mat& depthMap,
+                                                 float fallbackMaxM) const {
+    if (depthMap.empty()) {
+        return fallbackMaxM;
+    }
+    std::vector<float> zs;
+    zs.reserve(depthMap.total() / 2);
+    for (int r = 0; r < depthMap.rows; ++r) {
+        const float* pz = depthMap.ptr<float>(r);
+        for (int c = 0; c < depthMap.cols; ++c) {
+            const float z = pz[c];
+            if (z > 0.0f && std::isfinite(z)) {
+                zs.push_back(z);
+            }
+        }
+    }
+    if (zs.size() < 16) {
+        return fallbackMaxM;
+    }
+    const size_t i98 = zs.size() * 98 / 100;
+    std::nth_element(zs.begin(), zs.begin() + i98, zs.end());
+    return std::clamp(zs[i98] * 1.2f, 0.10f, 100.0f);
+}
+
 cv::Mat StereoVisualizer::colorizeDepth(const cv::Mat& depthMap,
                                         float nearM, float farM) const {
     if (depthMap.empty()) {

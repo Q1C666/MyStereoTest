@@ -98,6 +98,7 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readIfPresent(storage, "procWidth", procWidth);
         procWidth = std::max(64, procWidth);
 
+        readBoolIfPresent(storage, "autoNumDisp", matcher.autoNumDisp);
         readIfPresent(storage, "numDisp", matcher.numDisp);
         readIfPresent(storage, "blockSize", matcher.blockSize);
         readBoolIfPresent(storage, "useWlsFilter", matcher.useWlsFilter);
@@ -109,6 +110,7 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readBoolIfPresent(storage, "autoDepthRange", autoDepthRange);
         readIfPresent(storage, "depthNearM", depthNearM);
         readIfPresent(storage, "depthFarM", depthFarM);
+        readBoolIfPresent(storage, "autoMaxCloudDepth", autoMaxCloudDepth);
         readIfPresent(storage, "maxCloudDepthM", maxCloudDepthM);
         readIfPresent(storage, "plyStride", plyStride);
         plyStride = std::max(1, plyStride);
@@ -145,6 +147,7 @@ bool AppConfig::saveToFile(const std::string& path) const {
     storage << "boardHeight"       << boardSize.height;
     storage << "squareSizeM"       << squareSizeM;
     storage << "procWidth"         << std::max(64, procWidth);
+    storage << "autoNumDisp"       << (safeMatcher.autoNumDisp ? 1 : 0);
     storage << "numDisp"           << safeMatcher.numDisp;
     storage << "blockSize"         << safeMatcher.blockSize;
     storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
@@ -154,6 +157,7 @@ bool AppConfig::saveToFile(const std::string& path) const {
     storage << "autoDepthRange"    << (autoDepthRange ? 1 : 0);
     storage << "depthNearM"        << depthNearM;
     storage << "depthFarM"         << depthFarM;
+    storage << "autoMaxCloudDepth" << (autoMaxCloudDepth ? 1 : 0);
     storage << "maxCloudDepthM"    << maxCloudDepthM;
     storage << "plyStride"         << std::max(1, plyStride);
     storage << "plyEdgeJumpPct"    << std::clamp(plyEdgeJumpPct, 0.0f, 50.0f);

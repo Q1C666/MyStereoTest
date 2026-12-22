@@ -20,6 +20,9 @@ public:
     // 计算深度图 5%~95% 自适应色标区间（排除极端飞点）
     bool computeAutoDepthRange(const cv::Mat& depthMap, float& outNearM, float& outFarM) const;
 
+    // 按当前帧有效深度 98% 分位 × 1.2 自动计算点云最大保留深度（失败返回 fallbackMaxM）
+    float computeAutoMaxCloudDepth(const cv::Mat& depthMap, float fallbackMaxM) const;
+
     // 深度图指定距离区间 [nearM, farM] 伪彩渲染（近处暖色、远处冷色，无效区为纯黑）
     cv::Mat colorizeDepth(const cv::Mat& depthMap, float nearM, float farM) const;
 
