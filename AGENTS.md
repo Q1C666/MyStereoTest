@@ -11,7 +11,8 @@ description: MyStereoTest 项目的架构边界、海康 MVS SDK 集成、Qt/MSV
 
 ## 2. Qt 6 & MSVC 构建避坑
 - `MyStereoGui/` 下任何带 `Q_OBJECT` 宏的头文件，必须在 `MyStereoGui.vcxproj` 中登记为 `<QtMoc Include="..." />`（不可用 `<ClInclude>`）。
-- 工程在中文 Windows 下以 `/source-charset:utf-8 /execution-charset:.936` 编译：Qt 界面字面量统一用 `QStringLiteral(u"...")`，来自纯 C++ 模块的 `std::string` 中文消息统一用 `QString::fromLocal8Bit(...)` 转换。
+- 工程在中文 Windows 下以 `/source-charset:utf-8 /execution-charset:.936` 编译：`StereoCore.vcxproj` 与 `MyStereoTest.vcxproj` 的 `Debug|x64`、`Release|x64` 必须显式保留 `<AdditionalOptions>/source-charset:utf-8 /execution-charset:.936 %(AdditionalOptions)</AdditionalOptions>`（避免无 BOM UTF-8 中文注释触发 VS IntelliSense 大量 `E0070` 假红线；`MyStereoGui.vcxproj` 已由 Qt 工具链注入 `-utf-8`，勿重复加 `/execution-charset:.936`）。Qt 界面字面量统一用 `QStringLiteral(u"...")`，来自纯 C++ 模块的 `std::string` 中文消息统一用 `QString::fromLocal8Bit(...)` 转换。
+- 参数设置类弹窗 UI 约定：标签名末尾不加冒号，纯单位（如 `（米）`/`（像素）`）留在标签中；仅对需要解释的参数在名称旁放克制的淡色圆形 `?` 徽标（`13×13`），并通过重写 `enterEvent(QEnterEvent*)` 直接调用 `QToolTip::showText()` 实现鼠标移入即显；凡“自动”勾选框必须联动置灰对应手动输入框与标签。
 - MSVC C++20 + OpenCV 4.14 下避免使用 `cv::Mat_<double>() << ...` 逗号初始化（会报 `C4996`），改用 `cv::Mat(cv::Matx34d(...))` / `cv::Matx44d(...)`。
 - 链接 `MyStereoGui.exe` 若报 `LNK1104`，通常是旧版 GUI 窗口仍在运行占用文件，先关闭再编译。
 - 在 `MyStereoGui.vcxproj` 新增 `<QtModules>`（如 `opengl;openglwidgets`）后，首次 MSBuild 运行可能因 `qtvars.props` 延迟生效而报缺头文件，**再编一次**即可通过；`QOpenGLWidget::resizeGL(w, h)` 在 Windows 高 DPI 下调用 `glViewport` 必须乘以 `devicePixelRatioF()`。
@@ -22,6 +23,7 @@ description: MyStereoTest 项目的架构边界、海康 MVS SDK 集成、Qt/MSV
 - GigE 相机为独占连接，提醒用户在实机测试前先断开/关闭海康官方 MVS 客户端；不要改动 `out/captures/` 下用户已有历史抓拍图。
 - 立体校正保持 `<10°` 平行与 `>=10°` 会聚自适应（包围盒重算 `P1/P2/Q`）双路径并保留 `Tx > 0` 左右绑反自动纠偏；立体匹配通过 `1/4` 缩图全角度宽范围粗搜（`10%~90%` 分位围绕中位数定窗，平行远景保持 `minDisp = 0`）自动确定 `[minDisp, numDisp]`，且无论粗图或原图，`StereoSGBM` 的 `numDisparities` 必须严格小于图像宽度（按 `((cols - 32)/16)*16` 动态封顶，防止 OpenCV 无符号下溢 OOM 崩溃）。
 - 棋盘格检测必须保持“超 `1280 px` 先 `INTER_AREA` 降采样 → 经典 `findChessboardCorners(FILTER_QUADS)` 优先 → `findChessboardCornersSB` 兜底 → 原图自适应窗口 `cornerSubPix` + 双目左右方向对齐”的顺序（不要把 SB 放首位，否则易误检 `demo_data` 木格栅背景并在对称棋盘格上 180° 翻转）。
+- 技术路线与采图偏好：用户当前阶段**暂不优先引入深度学习模型**（改进优先走传统立体匹配、支架夹角/散斑硬件与桌面交互）；相机抓拍保持无损 PNG，无需为压缩体积擅自改为有损 JPG。
 
 ## 4. 构建与回归验证
 - 改动代码后，在仓库根目录执行：
