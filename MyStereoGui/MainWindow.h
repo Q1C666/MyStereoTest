@@ -35,7 +35,7 @@ private slots:
     void onRunClicked();
     void onOpenPairClicked();
     void onExportClicked();
-    void onSaveConfigClicked();
+    void onOpenCloudClicked();
     void onOpenSettingsClicked();
     void onShowCalibDialogClicked();
     void onShowRectDialogClicked();
@@ -53,47 +53,46 @@ private:
     AppConfig buildConfigFromUi() const;
     void reloadDatasetState();
     void refreshTestPairRange();
+    void updatePairPreview();
     void updateCalibStatusUi();
+    void updateDepthLegend(float nearM, float farM, bool valid);
+    void showStatus(const QString& text);
     void applyResult(const RunResult& res);
     void refreshRectDialog();
     void joinWorker();
 
-    // 顶部控制栏
+    // 左侧控制栏
     QComboBox* datasetCombo_  = nullptr;
     QSpinBox* pairSpin_       = nullptr;
     QPushButton* openPairBtn_ = nullptr;
     QLabel* sourceBadge_      = nullptr;
-    QSpinBox* widthSpin_      = nullptr;
-    QSpinBox* dispSpin_       = nullptr;
-    QSpinBox* blockSpin_      = nullptr;
+    QLabel* pairThumbLabel_   = nullptr;
     QCheckBox* wlsCheck_      = nullptr;
     QCheckBox* autoDepthCheck_ = nullptr;
     QLabel* calibStatusBadge_ = nullptr;
 
     QPushButton* calibBtn_    = nullptr;
     QPushButton* runBtn_      = nullptr;
-    QPushButton* exportBtn_   = nullptr;
-    QPushButton* saveCfgBtn_  = nullptr;
+    QPushButton* exportBtn_    = nullptr;
+    QPushButton* openCloudBtn_ = nullptr;
     QPushButton* settingsBtn_ = nullptr;
     QPushButton* calibDlgBtn_  = nullptr;
     QPushButton* rectDlgBtn_   = nullptr;
     QPushButton* cameraDlgBtn_ = nullptr;
     QLabel* statusLabel_       = nullptr;
 
-    // 中央主视图
+    // 中央主视图与深度图例
     QTabWidget* imageTabs_       = nullptr;
     ImageViewWidget* depthView_  = nullptr;
     ImageViewWidget* dispView_   = nullptr;
+    QLabel* depthLegendNear_     = nullptr;
+    QLabel* depthLegendFar_      = nullptr;
 
     // 底部极简摘要条
     QLabel* errorBanner_      = nullptr;
-    QLabel* sumBaseline_      = nullptr;
     QLabel* sumValidRatio_    = nullptr;
     QLabel* sumMedianDepth_   = nullptr;
-    QLabel* sumStereoRms_     = nullptr;
     QLabel* sumResolution_    = nullptr;
-    QLabel* sumFocal_         = nullptr;
-    QLabel* sumCenter3D_      = nullptr;
     QLabel* sumElapsed_       = nullptr;
 
     // 按需非模态弹窗
@@ -106,6 +105,7 @@ private:
     StereoPipeline pipeline_;
     StereoFrameOutput lastFrame_;
     bool hasValidFrame_ = false;
+    bool cloudExportedForFrame_ = false;
     bool isRunning_ = false;
 
     // 自定义选图模式

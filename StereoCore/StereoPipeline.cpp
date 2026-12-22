@@ -209,7 +209,8 @@ bool StereoPipeline::exportOutputs(const std::string& outDir,
         frame.stereo.points3D,
         frame.rectSmallL,
         cfg.maxCloudDepthM,
-        cfg.plyStride);
+        cfg.plyStride,
+        cfg.plyEdgeJumpPct);
 
     if (outCloudCount == 0) {
         errorMsg = "未生成有效点云（或写入 cloud.ply 失败）";

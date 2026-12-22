@@ -11,12 +11,16 @@
 #include "SettingsDialog.h"
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QFileDialog>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMetaObject>
@@ -25,9 +29,11 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -54,183 +60,282 @@ void MainWindow::joinWorker() {
 
 void MainWindow::setupUi() {
     setWindowTitle(QStringLiteral(u"双目视觉测距工作台"));
-    resize(1380, 860);
-
-    setStyleSheet(QStringLiteral(uR"(
-        QMainWindow, QWidget#rootWidget {
-            background-color: #F1F5F9;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            color: #1E293B;
-        }
-        QFrame#topBar, QFrame#bottomBar {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-        }
-        QFrame.sepV {
-            color: #E2E8F0;
-        }
-        QFrame.sumTile {
-            background-color: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 7px;
-        }
-        QLabel.sumKey {
-            font-size: 10.5px;
-            color: #64748B;
-        }
-        QLabel.sumVal {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0F172A;
-            font-family: "Consolas", "Microsoft YaHei UI", sans-serif;
-        }
-        QPushButton#runBtn {
-            background-color: #2563EB;
-            color: #FFFFFF;
-            font-weight: 600;
-            border: none;
-            border-radius: 6px;
-            padding: 5px 16px;
-        }
-        QPushButton#runBtn:hover { background-color: #1D4ED8; }
-        QPushButton#runBtn:disabled { background-color: #93C5FD; }
-        QPushButton.secBtn {
-            background-color: #F8FAFC;
-            color: #1E293B;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-            padding: 5px 12px;
-            font-weight: 600;
-        }
-        QPushButton.secBtn:hover { background-color: #EFF6FF; border-color: #93C5FD; }
-        QPushButton.secBtn:disabled { color: #94A3B8; background-color: #F8FAFC; }
-        QTabWidget::pane {
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            background-color: #FFFFFF;
-            padding: 8px;
-        }
-        QTabBar::tab {
-            background-color: #E2E8F0;
-            color: #334155;
-            padding: 7px 18px;
-            margin-right: 4px;
-            border-top-left-radius: 8px;
-            border-top-right-radius: 8px;
-            font-weight: 600;
-        }
-        QTabBar::tab:selected {
-            background-color: #FFFFFF;
-            color: #2563EB;
-        }
-    )"));
+    resize(1380, 840);
 
     auto* root = new QWidget(this);
     root->setObjectName(QStringLiteral(u"rootWidget"));
     setCentralWidget(root);
 
-    auto* mainLayout = new QVBoxLayout(root);
-    mainLayout->setContentsMargins(12, 12, 12, 12);
-    mainLayout->setSpacing(10);
-
-    // -------------------- 1. 顶部工具栏（紧凑双行，适配常见分辨率无截断） --------------------
-    auto* topBar = new QFrame(root);
-    topBar->setObjectName(QStringLiteral(u"topBar"));
-    auto* topV = new QVBoxLayout(topBar);
-    topV->setContentsMargins(12, 8, 12, 8);
-    topV->setSpacing(6);
+    auto* shell = new QHBoxLayout(root);
+    shell->setContentsMargins(12, 12, 12, 12);
+    shell->setSpacing(12);
 
     const int testCount = std::max(1, static_cast<int>(listImages(cfg_.testDirLeft()).size()));
 
-    auto makeSpin = [&](int minVal, int maxVal, int step, int width) {
-        auto* sp = new QSpinBox(topBar);
+    // -------------------- 1. 左侧控制栏（数据源与缩略图 → 匹配与重建 → 运行结果） --------------------
+    auto* sidePanel = new QFrame(root);
+    sidePanel->setObjectName(QStringLiteral(u"sidePanel"));
+    sidePanel->setFixedWidth(282);
+    auto* sideV = new QVBoxLayout(sidePanel);
+    sideV->setContentsMargins(14, 14, 14, 12);
+    sideV->setSpacing(9);
+
+    auto makeSpin = [&](int minVal, int maxVal, int step, QWidget* parent) {
+        auto* sp = new QSpinBox(parent);
         sp->setRange(minVal, maxVal);
         sp->setSingleStep(step);
-        sp->setMinimumWidth(width);
-        sp->setFixedHeight(27);
+        sp->setFixedHeight(28);
         return sp;
     };
 
-    auto makeSecBtn = [&](const QString& text) {
-        auto* btn = new QPushButton(text, topBar);
-        btn->setProperty("class", "secBtn");
-        btn->setFixedHeight(28);
+    auto makeBtn = [&](const QString& text, const char* cssClass, QWidget* parent, int height = 30) {
+        auto* btn = new QPushButton(text, parent);
+        if (cssClass && cssClass[0] != '\0') {
+            btn->setProperty("class", cssClass);
+        }
+        btn->setFixedHeight(height);
+        btn->setCursor(Qt::PointingHandCursor);
         return btn;
     };
 
-    // 第一行：数据源 + 输入源 + 标定/匹配动作 + 按需弹窗
-    auto* row1 = new QHBoxLayout();
-    row1->setSpacing(7);
+    auto addDividerH = [&]() {
+        auto* line = new QFrame(sidePanel);
+        line->setProperty("class", "dividerH");
+        sideV->addWidget(line);
+    };
 
-    datasetCombo_ = new QComboBox(topBar);
-    datasetCombo_->setFixedHeight(28);
-    datasetCombo_->addItem(QStringLiteral(u"实拍数据 (data)"), QStringLiteral(u"data"));
-    datasetCombo_->addItem(QStringLiteral(u"示例集 (demo_data)"), QStringLiteral(u"demo_data"));
+    auto addSectionTitle = [&](const QString& text) {
+        auto* lbl = new QLabel(text, sidePanel);
+        lbl->setProperty("class", "sectionTitle");
+        sideV->addWidget(lbl);
+    };
 
-    pairSpin_    = makeSpin(1, testCount, 1, 70);
-    openPairBtn_ = makeSecBtn(QStringLiteral(u"打开左右图…"));
-    sourceBadge_ = new QLabel(QStringLiteral(u"默认图集"), topBar);
-    sourceBadge_->setStyleSheet(QStringLiteral(
-        u"background-color: #F1F5F9; color: #475569; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+    // 标题 + 标定状态
+    {
+        auto* title = new QLabel(QStringLiteral(u"双目视觉工作台"), sidePanel);
+        title->setProperty("class", "appTitle");
 
-    calibBtn_ = makeSecBtn(QStringLiteral(u"双目标定"));
-    runBtn_ = new QPushButton(QStringLiteral(u"运行双目匹配"), topBar);
-    runBtn_->setObjectName(QStringLiteral(u"runBtn"));
-    runBtn_->setFixedHeight(28);
+        calibStatusBadge_ = new QLabel(QStringLiteral(u"未标定"), sidePanel);
+        calibStatusBadge_->setWordWrap(true);
 
-    exportBtn_   = makeSecBtn(QStringLiteral(u"导出到 out/"));
-    exportBtn_->setEnabled(false);
-    saveCfgBtn_  = makeSecBtn(QStringLiteral(u"保存配置"));
-    settingsBtn_ = makeSecBtn(QStringLiteral(u"参数设置"));
-    calibDlgBtn_  = makeSecBtn(QStringLiteral(u"标定详情"));
-    rectDlgBtn_   = makeSecBtn(QStringLiteral(u"绿线校验"));
-    cameraDlgBtn_ = makeSecBtn(QStringLiteral(u"双目相机"));
+        sideV->addWidget(title);
+        sideV->addWidget(calibStatusBadge_);
+    }
 
-    row1->addWidget(datasetCombo_);
-    row1->addWidget(new QLabel(QStringLiteral(u"测试对："), topBar));
-    row1->addWidget(pairSpin_);
-    row1->addWidget(openPairBtn_);
-    row1->addWidget(sourceBadge_);
-    row1->addStretch();
-    row1->addWidget(calibBtn_);
-    row1->addWidget(runBtn_);
-    row1->addWidget(exportBtn_);
-    row1->addWidget(saveCfgBtn_);
-    row1->addWidget(settingsBtn_);
-    row1->addWidget(calibDlgBtn_);
-    row1->addWidget(rectDlgBtn_);
-    row1->addWidget(cameraDlgBtn_);
+    addDividerH();
 
-    // 第二行：匹配参数 + 标定状态 + 运行提示
-    auto* row2 = new QHBoxLayout();
-    row2->setSpacing(10);
+    // 分组 1：数据源与采集
+    {
+        addSectionTitle(QStringLiteral(u"数据源与输入"));
 
-    widthSpin_      = makeSpin(320, 3200, 100, 102);
-    dispSpin_       = makeSpin(16, 1024, 16, 98);
-    blockSpin_      = makeSpin(3, 21, 2, 74);
-    wlsCheck_       = new QCheckBox(QStringLiteral(u"WLS 去噪滤波"), topBar);
-    autoDepthCheck_ = new QCheckBox(QStringLiteral(u"自动色标"), topBar);
+        datasetCombo_ = new QComboBox(sidePanel);
+        datasetCombo_->setFixedHeight(30);
+        datasetCombo_->addItem(QStringLiteral(u"实拍数据 (data)"), QStringLiteral(u"data"));
+        datasetCombo_->addItem(QStringLiteral(u"示例集 (demo_data)"), QStringLiteral(u"demo_data"));
+        sideV->addWidget(datasetCombo_);
 
-    calibStatusBadge_ = new QLabel(QStringLiteral(u"未标定"), topBar);
-    statusLabel_ = new QLabel(QStringLiteral(u"准备就绪"), topBar);
-    statusLabel_->setStyleSheet(QStringLiteral(u"color: #475569; font-size: 12px;"));
+        auto* pairRow = new QHBoxLayout();
+        pairRow->setSpacing(8);
+        pairSpin_ = makeSpin(1, testCount, 1, sidePanel);
+        pairSpin_->setFixedWidth(96);
+        pairRow->addWidget(new QLabel(QStringLiteral(u"测试图对"), sidePanel));
+        pairRow->addStretch();
+        pairRow->addWidget(pairSpin_);
+        sideV->addLayout(pairRow);
 
-    row2->addWidget(new QLabel(QStringLiteral(u"处理宽度："), topBar));
-    row2->addWidget(widthSpin_);
-    row2->addWidget(new QLabel(QStringLiteral(u"视差范围："), topBar));
-    row2->addWidget(dispSpin_);
-    row2->addWidget(new QLabel(QStringLiteral(u"匹配块："), topBar));
-    row2->addWidget(blockSpin_);
-    row2->addWidget(wlsCheck_);
-    row2->addWidget(autoDepthCheck_);
-    row2->addWidget(calibStatusBadge_);
-    row2->addStretch();
-    row2->addWidget(statusLabel_);
+        sourceBadge_ = new QLabel(sidePanel);
+        sourceBadge_->setStyleSheet(QStringLiteral(
+            u"background-color: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE;"
+            u"border-radius: 5px; padding: 3px 7px; font-size: 11px;"));
+        sourceBadge_->hide();
+        sideV->addWidget(sourceBadge_);
 
-    topV->addLayout(row1);
-    topV->addLayout(row2);
-    mainLayout->addWidget(topBar);
+        auto* ioRow = new QHBoxLayout();
+        ioRow->setSpacing(6);
+        openPairBtn_  = makeBtn(QStringLiteral(u"打开左右图…"), "secBtn", sidePanel);
+        cameraDlgBtn_ = makeBtn(QStringLiteral(u"双目相机"), "secBtn", sidePanel);
+        ioRow->addWidget(openPairBtn_, 1);
+        ioRow->addWidget(cameraDlgBtn_, 1);
+        sideV->addLayout(ioRow);
+
+        pairThumbLabel_ = new QLabel(QStringLiteral(u"当前目录暂无测试图"), sidePanel);
+        pairThumbLabel_->setAlignment(Qt::AlignCenter);
+        pairThumbLabel_->setFixedHeight(114);
+        pairThumbLabel_->setStyleSheet(QStringLiteral(
+            u"background-color: #F9FAFB; color: #9CA3AF; border: 1px solid #E5E7EB;"
+            u"border-radius: 6px; font-size: 11.5px;"));
+        sideV->addWidget(pairThumbLabel_);
+    }
+
+    addDividerH();
+
+    // 分组 2：匹配与重建（合并选项、主操作与配置入口）
+    {
+        addSectionTitle(QStringLiteral(u"匹配与重建"));
+
+        auto* optRow = new QHBoxLayout();
+        optRow->setSpacing(8);
+        wlsCheck_       = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
+        autoDepthCheck_ = new QCheckBox(QStringLiteral(u"自动色标"), sidePanel);
+        optRow->addWidget(wlsCheck_);
+        optRow->addStretch();
+        optRow->addWidget(autoDepthCheck_);
+        sideV->addLayout(optRow);
+
+        runBtn_ = makeBtn(QStringLiteral(u"运行双目匹配"), nullptr, sidePanel, 34);
+        runBtn_->setObjectName(QStringLiteral(u"runBtn"));
+        sideV->addWidget(runBtn_);
+
+        auto* mainOps = new QHBoxLayout();
+        mainOps->setSpacing(6);
+        calibBtn_     = makeBtn(QStringLiteral(u"双目标定"), "secBtn", sidePanel, 30);
+        openCloudBtn_ = makeBtn(QStringLiteral(u"打开点云"), "secBtn", sidePanel, 30);
+        mainOps->addWidget(calibBtn_, 1);
+        mainOps->addWidget(openCloudBtn_, 1);
+        sideV->addLayout(mainOps);
+
+        auto* midOps = new QHBoxLayout();
+        midOps->setSpacing(6);
+        exportBtn_   = makeBtn(QStringLiteral(u"导出 out/"), "secBtn", sidePanel, 29);
+        exportBtn_->setEnabled(false);
+        settingsBtn_ = makeBtn(QStringLiteral(u"高级设置…"), "secBtn", sidePanel, 29);
+        midOps->addWidget(exportBtn_, 1);
+        midOps->addWidget(settingsBtn_, 1);
+        sideV->addLayout(midOps);
+
+        auto* subOps = new QHBoxLayout();
+        subOps->setSpacing(6);
+        rectDlgBtn_  = makeBtn(QStringLiteral(u"绿线校验"), "secBtn", sidePanel, 29);
+        calibDlgBtn_ = makeBtn(QStringLiteral(u"标定详情"), "secBtn", sidePanel, 29);
+        subOps->addWidget(rectDlgBtn_, 1);
+        subOps->addWidget(calibDlgBtn_, 1);
+        sideV->addLayout(subOps);
+    }
+
+    addDividerH();
+
+    // 分组 3：当前结果指标（从底部横条迁入，左栏饱满、右侧画布满高）
+    {
+        addSectionTitle(QStringLiteral(u"运行结果"));
+
+        auto* metricGrid = new QGridLayout();
+        metricGrid->setHorizontalSpacing(6);
+        metricGrid->setVerticalSpacing(6);
+
+        auto makeMetricTile = [&](const QString& title, const QString& color, QLabel*& valOut) {
+            auto* tile = new QFrame(sidePanel);
+            tile->setStyleSheet(QStringLiteral(
+                u"QFrame { background-color: #F9FAFB; border: 1px solid #ECEEF2; border-radius: 6px; }"));
+            auto* v = new QVBoxLayout(tile);
+            v->setContentsMargins(8, 5, 8, 5);
+            v->setSpacing(1);
+            auto* k = new QLabel(title, tile);
+            k->setProperty("class", "sumKey");
+            valOut = new QLabel(QStringLiteral(u"--"), tile);
+            valOut->setProperty("class", "sumVal");
+            valOut->setStyleSheet(QStringLiteral(u"font-size: 12.5px; color: %1;").arg(color));
+            v->addWidget(k);
+            v->addWidget(valOut);
+            return tile;
+        };
+
+        metricGrid->addWidget(makeMetricTile(QStringLiteral(u"有效像素"),   QStringLiteral(u"#1677FF"), sumValidRatio_), 0, 0);
+        metricGrid->addWidget(makeMetricTile(QStringLiteral(u"深度中位数"), QStringLiteral(u"#111827"), sumMedianDepth_), 0, 1);
+        metricGrid->addWidget(makeMetricTile(QStringLiteral(u"耗时"),       QStringLiteral(u"#4B5563"), sumElapsed_), 0, 2);
+        metricGrid->addWidget(makeMetricTile(QStringLiteral(u"分辨率"),     QStringLiteral(u"#111827"), sumResolution_), 1, 0, 1, 3);
+        sideV->addLayout(metricGrid);
+    }
+
+    sideV->addStretch();
+
+    // 侧边栏底部操作反馈（仅在执行操作后显示，空闲时隐藏避免与顶部标定状态重复）
+    statusLabel_ = new QLabel(sidePanel);
+    statusLabel_->setWordWrap(true);
+    statusLabel_->setStyleSheet(QStringLiteral(
+        u"background-color: #F9FAFB; color: #4B5563; border: 1px solid #E5E7EB;"
+        u"border-radius: 6px; padding: 6px 8px; font-size: 11.5px;"));
+    statusLabel_->hide();
+    sideV->addWidget(statusLabel_);
+
+    shell->addWidget(sidePanel);
+
+    // -------------------- 2. 右侧主工作区（视图画布 + 底部清爽指标条） --------------------
+    auto* rightCol = new QVBoxLayout();
+    rightCol->setSpacing(10);
+
+    // 错误横幅（仅出错时显示）
+    errorBanner_ = new QLabel(root);
+    errorBanner_->setWordWrap(true);
+    errorBanner_->setProperty("class", "errorBanner");
+    errorBanner_->hide();
+    rightCol->addWidget(errorBanner_);
+
+    // 中央主视图（深度图自带竖向 Turbo 色标图例）
+    imageTabs_ = new QTabWidget(root);
+
+    auto* depthPage = new QWidget(imageTabs_);
+    auto* depthPageLayout = new QHBoxLayout(depthPage);
+    depthPageLayout->setContentsMargins(0, 0, 0, 0);
+    depthPageLayout->setSpacing(8);
+
+    depthView_ = new ImageViewWidget(depthPage, QStringLiteral(u"点击左侧“运行双目匹配”生成深度图"));
+    depthPageLayout->addWidget(depthView_, 1);
+
+    // 竖向 Turbo 深度色标图例（上暖近、下冷远）
+    auto* legendCard = new QFrame(depthPage);
+    legendCard->setObjectName(QStringLiteral(u"depthLegendCard"));
+    legendCard->setFixedWidth(62);
+    auto* legV = new QVBoxLayout(legendCard);
+    legV->setContentsMargins(5, 10, 5, 10);
+    legV->setSpacing(4);
+
+    auto makeLegendTick = [&](const QString& text, const char* colorHex) {
+        auto* lbl = new QLabel(text, legendCard);
+        lbl->setAlignment(Qt::AlignCenter);
+        lbl->setStyleSheet(QStringLiteral(
+            u"color: %1; font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif;"
+            u"font-size: 11px; font-weight: 600;").arg(QString::fromLatin1(colorHex)));
+        return lbl;
+    };
+
+    auto* nearTag = makeLegendTick(QStringLiteral(u"近"), "#6B7280");
+    depthLegendNear_ = makeLegendTick(QStringLiteral(u"--"), "#111827");
+    depthLegendFar_  = makeLegendTick(QStringLiteral(u"--"), "#111827");
+    auto* farTag = makeLegendTick(QStringLiteral(u"远"), "#6B7280");
+
+    cv::Mat ramp(256, 1, CV_8UC1);
+    for (int r = 0; r < 256; ++r) {
+        ramp.at<uchar>(r, 0) = static_cast<uchar>(255 - r);
+    }
+    cv::Mat rampBgr;
+    cv::applyColorMap(ramp, rampBgr, cv::COLORMAP_TURBO);
+
+    auto* barWrap = new QHBoxLayout();
+    barWrap->setContentsMargins(0, 4, 0, 4);
+    auto* colorBar = new QLabel(legendCard);
+    colorBar->setFixedWidth(12);
+    colorBar->setMinimumHeight(140);
+    colorBar->setScaledContents(true);
+    colorBar->setPixmap(ImageViewWidget::matBgrToPixmap(rampBgr));
+    colorBar->setStyleSheet(QStringLiteral(u"border: 1px solid #D1D5DB; border-radius: 2px;"));
+    barWrap->addStretch();
+    barWrap->addWidget(colorBar);
+    barWrap->addStretch();
+
+    legV->addWidget(nearTag);
+    legV->addWidget(depthLegendNear_);
+    legV->addLayout(barWrap, 1);
+    legV->addWidget(depthLegendFar_);
+    legV->addWidget(farTag);
+    depthPageLayout->addWidget(legendCard);
+
+    dispView_ = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击左侧“运行双目匹配”生成视差图"));
+
+    imageTabs_->addTab(depthPage, QStringLiteral(u"深度图（自动色标）"));
+    imageTabs_->addTab(dispView_,  QStringLiteral(u"视差图（SGBM）"));
+    rightCol->addWidget(imageTabs_, 1);
+
+    shell->addLayout(rightCol, 1);
 
     // 信号连接
     connect(datasetCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
@@ -239,71 +344,24 @@ void MainWindow::setupUi() {
     connect(runBtn_, &QPushButton::clicked, this, &MainWindow::onRunClicked);
     connect(openPairBtn_, &QPushButton::clicked, this, &MainWindow::onOpenPairClicked);
     connect(exportBtn_, &QPushButton::clicked, this, &MainWindow::onExportClicked);
-    connect(saveCfgBtn_, &QPushButton::clicked, this, &MainWindow::onSaveConfigClicked);
+    connect(openCloudBtn_, &QPushButton::clicked, this, &MainWindow::onOpenCloudClicked);
     connect(settingsBtn_, &QPushButton::clicked, this, &MainWindow::onOpenSettingsClicked);
     connect(calibDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCalibDialogClicked);
     connect(rectDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowRectDialogClicked);
     connect(cameraDlgBtn_, &QPushButton::clicked, this, &MainWindow::onShowCameraDialogClicked);
+    auto autoSaveToggle = [this](bool) {
+        cfg_ = buildConfigFromUi();
+        cfg_.saveToFile(cfg_.configPath());
+    };
+    connect(wlsCheck_, &QCheckBox::clicked, this, autoSaveToggle);
+    connect(autoDepthCheck_, &QCheckBox::clicked, this, autoSaveToggle);
     connect(pairSpin_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
         if (useCustomPair_) {
             useCustomPair_ = false;
-            sourceBadge_->setText(cfg_.datasetDir == "demo_data"
-                ? QStringLiteral(u"示例测试集")
-                : QStringLiteral(u"实拍图集"));
+            sourceBadge_->hide();
         }
+        updatePairPreview();
     });
-
-    // 错误横幅（仅出错时显示）
-    errorBanner_ = new QLabel(root);
-    errorBanner_->setWordWrap(true);
-    errorBanner_->setStyleSheet(QStringLiteral(
-        u"background-color: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA;"
-        u"border-radius: 8px; padding: 7px 12px; font-size: 12px;"));
-    errorBanner_->hide();
-    mainLayout->addWidget(errorBanner_);
-
-    // -------------------- 2. 中间超大主视图（只保留深度图与视差图） --------------------
-    imageTabs_ = new QTabWidget(root);
-    depthView_ = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击“运行双目匹配”计算深度图"));
-    dispView_  = new ImageViewWidget(imageTabs_, QStringLiteral(u"点击“运行双目匹配”计算视差图"));
-
-    imageTabs_->addTab(depthView_, QStringLiteral(u"深度图（0.5~10 m）"));
-    imageTabs_->addTab(dispView_,  QStringLiteral(u"视差图（SGBM）"));
-    mainLayout->addWidget(imageTabs_, 1);
-
-    // -------------------- 3. 底部一行紧凑核心摘要（零滚动条） --------------------
-    auto* bottomBar = new QFrame(root);
-    bottomBar->setObjectName(QStringLiteral(u"bottomBar"));
-    auto* botLayout = new QHBoxLayout(bottomBar);
-    botLayout->setContentsMargins(10, 8, 10, 8);
-    botLayout->setSpacing(8);
-
-    auto makeSumTile = [&](const QString& title, const QString& color, QLabel*& valOut) {
-        auto* tile = new QFrame(bottomBar);
-        tile->setProperty("class", "sumTile");
-        auto* v = new QVBoxLayout(tile);
-        v->setContentsMargins(10, 5, 10, 5);
-        v->setSpacing(1);
-        auto* k = new QLabel(title, tile);
-        k->setProperty("class", "sumKey");
-        valOut = new QLabel(QStringLiteral(u"--"), tile);
-        valOut->setProperty("class", "sumVal");
-        valOut->setStyleSheet(QStringLiteral(u"color: %1;").arg(color));
-        v->addWidget(k);
-        v->addWidget(valOut);
-        return tile;
-    };
-
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"基线长度 B"), QStringLiteral(u"#2563EB"), sumBaseline_), 1);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"有效像素"), QStringLiteral(u"#059669"), sumValidRatio_), 1);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"深度中位数"), QStringLiteral(u"#0F172A"), sumMedianDepth_), 1);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"双目 RMS"), QStringLiteral(u"#7C3AED"), sumStereoRms_), 1);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"分辨率"), QStringLiteral(u"#334155"), sumResolution_), 2);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"等效焦距 f"), QStringLiteral(u"#334155"), sumFocal_), 1);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"中心像素 3D"), QStringLiteral(u"#0F172A"), sumCenter3D_), 2);
-    botLayout->addWidget(makeSumTile(QStringLiteral(u"耗时"), QStringLiteral(u"#334155"), sumElapsed_), 1);
-
-    mainLayout->addWidget(bottomBar);
 }
 
 void MainWindow::applyConfigToUi(const AppConfig& cfg) {
@@ -313,9 +371,6 @@ void MainWindow::applyConfigToUi(const AppConfig& cfg) {
         datasetCombo_->setCurrentIndex(dsIdx >= 0 ? dsIdx : 0);
     }
     pairSpin_->setValue(std::clamp(cfg.testPairIndex + 1, pairSpin_->minimum(), pairSpin_->maximum()));
-    widthSpin_->setValue(std::clamp(cfg.procWidth, widthSpin_->minimum(), widthSpin_->maximum()));
-    dispSpin_->setValue(std::clamp(cfg.matcher.numDisp, dispSpin_->minimum(), dispSpin_->maximum()));
-    blockSpin_->setValue(std::clamp(cfg.matcher.blockSize, blockSpin_->minimum(), blockSpin_->maximum()));
     wlsCheck_->setChecked(cfg.matcher.useWlsFilter);
     autoDepthCheck_->setChecked(cfg.autoDepthRange);
 
@@ -329,9 +384,6 @@ AppConfig MainWindow::buildConfigFromUi() const {
     AppConfig cfg = cfg_;
     cfg.datasetDir             = datasetCombo_->currentData().toString().toStdString();
     cfg.testPairIndex          = pairSpin_->value() - 1;
-    cfg.procWidth              = widthSpin_->value();
-    cfg.matcher.numDisp        = dispSpin_->value();
-    cfg.matcher.blockSize      = blockSpin_->value();
     cfg.matcher.useWlsFilter   = wlsCheck_->isChecked();
     cfg.autoDepthRange         = autoDepthCheck_->isChecked();
     cfg.forceRecalibrate       = false;
@@ -348,54 +400,125 @@ void MainWindow::refreshTestPairRange() {
     pairSpin_->setValue(std::clamp(pairSpin_->value(), 1, pairCount));
 }
 
+void MainWindow::updatePairPreview() {
+    if (!pairThumbLabel_) {
+        return;
+    }
+
+    std::string imgPath;
+    if (useCustomPair_) {
+        imgPath = customLeftPath_;
+    } else {
+        const std::vector<std::string> lefts = listImages(cfg_.testDirLeft());
+        if (!lefts.empty()) {
+            const int idx = std::clamp(pairSpin_->value() - 1, 0, static_cast<int>(lefts.size()) - 1);
+            imgPath = lefts[idx];
+        }
+    }
+
+    if (imgPath.empty()) {
+        pairThumbLabel_->setPixmap(QPixmap());
+        pairThumbLabel_->setText(QStringLiteral(u"当前目录暂无测试图"));
+        pairThumbLabel_->setToolTip(QString());
+        return;
+    }
+
+    const QString qPath = QString::fromLocal8Bit(imgPath.c_str());
+    QImageReader reader(qPath);
+    reader.setAutoTransform(true);
+    const QSize origSize = reader.size();
+    const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+    const QSize boxPx(
+        static_cast<int>(std::lround(248 * dpr)),
+        static_cast<int>(std::lround(108 * dpr)));
+    if (origSize.isValid()) {
+        reader.setScaledSize(origSize.scaled(boxPx, Qt::KeepAspectRatio));
+    }
+
+    const QImage img = reader.read();
+    if (img.isNull()) {
+        pairThumbLabel_->setPixmap(QPixmap());
+        pairThumbLabel_->setText(QStringLiteral(u"预览图加载失败"));
+        return;
+    }
+
+    QPixmap pm = QPixmap::fromImage(img);
+    if (pm.width() > boxPx.width() || pm.height() > boxPx.height()) {
+        pm = pm.scaled(boxPx, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    pm.setDevicePixelRatio(dpr);
+    pairThumbLabel_->setText(QString());
+    pairThumbLabel_->setPixmap(pm);
+    pairThumbLabel_->setToolTip(QFileInfo(qPath).fileName());
+}
+
+void MainWindow::updateDepthLegend(float nearM, float farM, bool valid) {
+    if (!depthLegendNear_ || !depthLegendFar_) {
+        return;
+    }
+    if (!valid || farM <= nearM) {
+        depthLegendNear_->setText(QStringLiteral(u"--"));
+        depthLegendFar_->setText(QStringLiteral(u"--"));
+        return;
+    }
+    auto fmt = [&](float meters) {
+        return (farM < 1.0f)
+            ? QStringLiteral(u"%1cm").arg(meters * 100.0f, 0, 'f', 1)
+            : QStringLiteral(u"%1m").arg(meters, 0, 'f', 2);
+    };
+    depthLegendNear_->setText(fmt(nearM));
+    depthLegendFar_->setText(fmt(farM));
+}
+
 void MainWindow::updateCalibStatusUi() {
     if (pipeline_.hasCalibration()) {
         const StereoCalibData& c = pipeline_.currentCalibration();
-        QString badge = QStringLiteral(u"已标定 | B=%1 cm | RMS %2")
-            .arg(c.baselineM * 100.0, 0, 'f', 2)
-            .arg(c.stereoRms, 0, 'f', 3);
+        QString badge = QStringLiteral(u"已标定 · RMS %1 px").arg(c.stereoRms, 0, 'f', 2);
         if (c.isConvergent) {
-            badge += QStringLiteral(u" | 会聚 %1°").arg(c.convergenceAngleDeg, 0, 'f', 1);
-        }
-        if (c.swapLeftRight) {
-            badge += QStringLiteral(u" | 已自动对调左右");
+            badge += QStringLiteral(u" · %1°").arg(c.convergenceAngleDeg, 0, 'f', 1);
         }
         calibStatusBadge_->setText(badge);
         calibStatusBadge_->setStyleSheet(QStringLiteral(
             u"background-color: #ECFDF5; color: #047857; border: 1px solid #A7F3D0;"
-            u"border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600;"));
+            u"border-radius: 6px; padding: 5px 8px; font-size: 11px; font-weight: 600;"));
         if (calibDialog_ && calibDialog_->isVisible()) {
             calibDialog_->updateCalibData(c);
         }
     } else {
-        calibStatusBadge_->setText(QStringLiteral(u"未标定（请先点击“双目标定”）"));
+        calibStatusBadge_->setText(QStringLiteral(u"未标定，请先点击“双目标定”"));
         calibStatusBadge_->setStyleSheet(QStringLiteral(
             u"background-color: #FFFBEB; color: #B45309; border: 1px solid #FDE68A;"
-            u"border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 600;"));
+            u"border-radius: 6px; padding: 5px 8px; font-size: 11px; font-weight: 600;"));
         if (calibDialog_ && calibDialog_->isVisible()) {
             calibDialog_->updateCalibData(StereoCalibData{});
         }
     }
 }
 
+void MainWindow::showStatus(const QString& text) {
+    if (text.isEmpty()) {
+        statusLabel_->hide();
+    } else {
+        statusLabel_->setText(text);
+        statusLabel_->show();
+    }
+}
+
 void MainWindow::reloadDatasetState() {
     refreshTestPairRange();
     if (!useCustomPair_) {
-        sourceBadge_->setText(cfg_.datasetDir == "demo_data"
-            ? QStringLiteral(u"示例测试集")
-            : QStringLiteral(u"实拍图集"));
+        sourceBadge_->hide();
     }
 
     StereoCalibData loaded;
     std::string err;
     if (!pipeline_.loadCalibration(cfg_.calibCachePath(), loaded, err)) {
         pipeline_.clearCalibration();
-        statusLabel_->setText(QStringLiteral(u"当前数据源尚未标定，请先点击“双目标定”"));
-    } else {
-        statusLabel_->setText(QStringLiteral(u"已加载默认标定，点击“运行双目匹配”开始计算"));
     }
+    statusLabel_->hide();
     errorBanner_->hide();
     updateCalibStatusUi();
+    updatePairPreview();
 }
 
 void MainWindow::onDatasetChanged(int) {
@@ -424,7 +547,7 @@ void MainWindow::onCalibrateClicked() {
                 cfg_.saveToFile(cfg_.configPath());
                 errorBanner_->hide();
                 updateCalibStatusUi();
-                statusLabel_->setText(QStringLiteral(u"标定完成并设为默认（B=%1 cm，RMS=%2 px）")
+                showStatus(QStringLiteral(u"标定完成并设为默认（B=%1 cm，RMS=%2 px）")
                     .arg(calib.baselineM * 100.0, 0, 'f', 2)
                     .arg(calib.stereoRms, 0, 'f', 3));
             });
@@ -436,11 +559,10 @@ void MainWindow::onRunClicked() {
         return;
     }
 
-    // 规范化并回写界面参数
+    // 规范化界面参数并自动持久化到 config.yml
     const AppConfig runCfg = buildConfigFromUi();
-    dispSpin_->setValue(runCfg.matcher.numDisp);
-    blockSpin_->setValue(runCfg.matcher.blockSize);
     cfg_ = runCfg;
+    cfg_.saveToFile(cfg_.configPath());
 
     // 标定与匹配彻底分离：若当前数据源尚未标定，直接提示并引导打开标定弹窗
     if (!pipeline_.hasCalibration()) {
@@ -450,7 +572,7 @@ void MainWindow::onRunClicked() {
             updateCalibStatusUi();
             errorBanner_->setText(QStringLiteral(u"当前数据源尚未完成双目标定，无法执行立体匹配。"));
             errorBanner_->show();
-            statusLabel_->setText(QStringLiteral(u"请先完成双目标定"));
+            showStatus(QStringLiteral(u"请先完成双目标定"));
             const auto reply = QMessageBox::question(
                 this,
                 QStringLiteral(u"尚未完成双目标定"),
@@ -472,7 +594,7 @@ void MainWindow::onRunClicked() {
     calibBtn_->setEnabled(false);
     runBtn_->setEnabled(false);
     errorBanner_->hide();
-    statusLabel_->setText(QStringLiteral(u"正在计算中，请稍候..."));
+    showStatus(QStringLiteral(u"正在计算中，请稍候..."));
 
     const bool customMode = useCustomPair_;
     const std::string pathL = customLeftPath_;
@@ -517,7 +639,7 @@ void MainWindow::applyResult(const RunResult& res) {
     runBtn_->setEnabled(true);
 
     if (!res.ok) {
-        statusLabel_->setText(QStringLiteral(u"运行失败"));
+        showStatus(QStringLiteral(u"运行失败"));
         errorBanner_->setText(res.errorMsg);
         errorBanner_->show();
         return;
@@ -525,10 +647,12 @@ void MainWindow::applyResult(const RunResult& res) {
 
     lastFrame_ = res.frame;
     hasValidFrame_ = true;
+    cloudExportedForFrame_ = false;
     exportBtn_->setEnabled(true);
 
     depthView_->setMatBgr(lastFrame_.depthColorBgr);
     dispView_->setMatBgr(lastFrame_.dispColorBgr);
+    updateDepthLegend(lastFrame_.usedDepthNearM, lastFrame_.usedDepthFarM, true);
     const int depthPrec = (lastFrame_.usedDepthFarM < 2.0f) ? 2 : 1;
     imageTabs_->setTabText(
         0, lastFrame_.usedAutoDepthRange
@@ -550,26 +674,14 @@ void MainWindow::applyResult(const RunResult& res) {
     dispTab += QStringLiteral(u"）");
     imageTabs_->setTabText(1, dispTab);
 
-    sumBaseline_->setText(QStringLiteral(u"%1 cm").arg(lastFrame_.calib.baselineM * 100.0, 0, 'f', 2));
     sumValidRatio_->setText(QStringLiteral(u"%1 %").arg(lastFrame_.stereo.validRatioPct, 0, 'f', 1));
     sumMedianDepth_->setText(QStringLiteral(u"%1 m").arg(lastFrame_.stereo.medianDepthM, 0, 'f', 2));
-    sumStereoRms_->setText(QStringLiteral(u"%1 px").arg(lastFrame_.calib.stereoRms, 0, 'f', 3));
     sumResolution_->setText(QStringLiteral(u"%1×%2 → %3×%4")
         .arg(lastFrame_.rawSize.width).arg(lastFrame_.rawSize.height)
         .arg(lastFrame_.procSize.width).arg(lastFrame_.procSize.height));
-    sumFocal_->setText(QStringLiteral(u"%1 px").arg(lastFrame_.stereo.focalPx, 0, 'f', 1));
     sumElapsed_->setText(QStringLiteral(u"%1 秒").arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
-    const int cr = lastFrame_.stereo.points3D.rows / 2;
-    const int cc = lastFrame_.stereo.points3D.cols / 2;
-    const cv::Vec3f cpt = lastFrame_.stereo.points3D.at<cv::Vec3f>(cr, cc);
-    sumCenter3D_->setText(
-        (cpt[2] > 0.0f)
-            ? QStringLiteral(u"(%1, %2, %3) m")
-                  .arg(cpt[0], 0, 'f', 2).arg(cpt[1], 0, 'f', 2).arg(cpt[2], 0, 'f', 2)
-            : QStringLiteral(u"无效像素"));
-
-    statusLabel_->setText(QStringLiteral(u"完成：%1（%2 秒）")
+    showStatus(QStringLiteral(u"完成：%1（%2 秒）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
         .arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
@@ -609,6 +721,8 @@ void MainWindow::onOpenPairClicked() {
     customRightPath_ = QString(rightFile).toLocal8Bit().toStdString();
     useCustomPair_   = true;
     sourceBadge_->setText(QStringLiteral(u"自选：%1").arg(QFileInfo(leftFile).fileName()));
+    sourceBadge_->show();
+    updatePairPreview();
 
     onRunClicked();
 }
@@ -623,24 +737,58 @@ void MainWindow::onExportClicked() {
     if (!pipeline_.exportOutputs(cfg_.outDir(), cfg_, lastFrame_, cloudCount, errorMsg)) {
         errorBanner_->setText(QString::fromLocal8Bit(errorMsg.c_str()));
         errorBanner_->show();
-        statusLabel_->setText(QStringLiteral(u"导出失败"));
+        showStatus(QStringLiteral(u"导出失败"));
         return;
     }
 
+    cloudExportedForFrame_ = true;
     errorBanner_->hide();
-    statusLabel_->setText(QStringLiteral(u"已导出图片与点云（%1 点）到 out/")
+    showStatus(QStringLiteral(u"已导出图片与点云（%1 点）到 out/")
         .arg(static_cast<qulonglong>(cloudCount)));
 }
 
-void MainWindow::onSaveConfigClicked() {
-    cfg_ = buildConfigFromUi();
-    if (!cfg_.saveToFile(cfg_.configPath())) {
-        errorBanner_->setText(QStringLiteral(u"保存 config.yml 失败"));
+void MainWindow::onOpenCloudClicked() {
+    if (isRunning_) {
+        return;
+    }
+
+    const fs::path outDir(cfg_.outDir());
+    const fs::path plyPath = outDir / "cloud.ply";
+
+    // 若刚跑完新的一帧尚未导出，先直接写出最新点云再打开，免去重复点击
+    if (hasValidFrame_ && !cloudExportedForFrame_) {
+        std::error_code ec;
+        fs::create_directories(outDir, ec);
+        const size_t cloudCount = pipeline_.visualizer().savePly(
+            plyPath.string(),
+            lastFrame_.stereo.points3D,
+            lastFrame_.rectSmallL,
+            cfg_.maxCloudDepthM,
+            cfg_.plyStride,
+            cfg_.plyEdgeJumpPct);
+        if (cloudCount == 0) {
+            errorBanner_->setText(QStringLiteral(u"当前结果未生成有效点云，无法打开"));
+            errorBanner_->show();
+            return;
+        }
+        cloudExportedForFrame_ = true;
+    }
+
+    if (!fs::exists(plyPath)) {
+        errorBanner_->setText(QStringLiteral(u"尚未生成点云文件（out/cloud.ply），请先运行双目匹配"));
         errorBanner_->show();
         return;
     }
+
+    const QString plyQPath = QString::fromLocal8Bit(plyPath.string().c_str());
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(plyQPath))) {
+        errorBanner_->setText(QStringLiteral(u"无法调用系统默认程序打开点云，请确认已为 .ply 关联查看器：%1").arg(plyQPath));
+        errorBanner_->show();
+        return;
+    }
+
     errorBanner_->hide();
-    statusLabel_->setText(QStringLiteral(u"已保存默认参数到 config.yml"));
+    showStatus(QStringLiteral(u"已调用系统默认程序打开 out/cloud.ply"));
 }
 
 void MainWindow::onOpenSettingsClicked() {
@@ -663,7 +811,7 @@ void MainWindow::onOpenSettingsClicked() {
     }
 
     errorBanner_->hide();
-    statusLabel_->setText(QStringLiteral(u"已更新并保存参数到 config.yml"));
+    showStatus(QStringLiteral(u"已更新并保存参数到 config.yml"));
     if (hasValidFrame_ && pipeline_.hasCalibration()) {
         onRunClicked();
     }
@@ -716,6 +864,7 @@ void MainWindow::onShowCameraDialogClicked() {
                 this, [this](bool isCalibration) {
                     if (!isCalibration && cfg_.datasetDir == "data") {
                         refreshTestPairRange();
+                        updatePairPreview();
                     }
                 });
     }

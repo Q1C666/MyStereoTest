@@ -7,6 +7,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <vector>
 
@@ -108,23 +109,40 @@ size_t StereoVisualizer::savePly(const std::string& filePath,
                                  const cv::Mat& points3D,
                                  const cv::Mat& colorBgr,
                                  float maxDepthM,
-                                 int stride) const {
+                                 int stride,
+                                 float maxEdgeJumpPct) const {
     const int safeStride = std::max(1, stride);
+    const float jumpRatio = (maxEdgeJumpPct > 0.0f) ? (maxEdgeJumpPct * 0.01f) : 0.0f;
+    const int rows = points3D.rows;
+    const int cols = points3D.cols;
     std::vector<cv::Vec3f> pts;
-    std::vector<cv::Vec3b> cols;
+    std::vector<cv::Vec3b> colsOut;
     pts.reserve(points3D.total() / safeStride);
-    cols.reserve(points3D.total() / safeStride);
+    colsOut.reserve(points3D.total() / safeStride);
 
     size_t seen = 0;
-    for (int r = 0; r < points3D.rows; ++r) {
+    for (int r = 0; r < rows; ++r) {
         const cv::Vec3f* p3 = points3D.ptr<cv::Vec3f>(r);
+        const cv::Vec3f* pUp = (r > 0) ? points3D.ptr<cv::Vec3f>(r - 1) : nullptr;
+        const cv::Vec3f* pDn = (r + 1 < rows) ? points3D.ptr<cv::Vec3f>(r + 1) : nullptr;
         const cv::Vec3b* pc = colorBgr.ptr<cv::Vec3b>(r);
-        for (int c = 0; c < points3D.cols; ++c) {
+        for (int c = 0; c < cols; ++c) {
             const float z = p3[c][2];
             if (z <= 0.0f || z > maxDepthM) continue;
+            if (jumpRatio > 0.0f) {
+                // 相对深度跳变过滤：按当前深度比例剔除前背景交界拉丝飞点，兼顾近距小件与远景
+                const float maxJump = z * jumpRatio;
+                auto jumps = [&](float zn) { return zn > 0.0f && std::abs(zn - z) > maxJump; };
+                if ((c > 0 && jumps(p3[c - 1][2])) ||
+                    (c + 1 < cols && jumps(p3[c + 1][2])) ||
+                    (pUp && jumps(pUp[c][2])) ||
+                    (pDn && jumps(pDn[c][2]))) {
+                    continue;
+                }
+            }
             if ((seen++ % safeStride) != 0) continue;
             pts.push_back(p3[c]);
-            cols.push_back(pc[c]);
+            colsOut.push_back(pc[c]);
         }
     }
 
@@ -140,9 +158,9 @@ size_t StereoVisualizer::savePly(const std::string& filePath,
     // 相机坐标系 (X右/Y下/Z前) 绕 X 轴旋转 180° 转为 3D 查看器常用右手系 (X右/Y上/Z朝观察者)
     for (size_t i = 0; i < pts.size(); ++i) {
         out << pts[i][0] << ' ' << -pts[i][1] << ' ' << -pts[i][2] << ' '
-            << static_cast<int>(cols[i][2]) << ' '
-            << static_cast<int>(cols[i][1]) << ' '
-            << static_cast<int>(cols[i][0]) << '\n';
+            << static_cast<int>(colsOut[i][2]) << ' '
+            << static_cast<int>(colsOut[i][1]) << ' '
+            << static_cast<int>(colsOut[i][0]) << '\n';
     }
     out.flush();
     if (!out.good()) {

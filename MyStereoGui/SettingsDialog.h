@@ -26,13 +26,20 @@ private:
 
     AppConfig baseCfg_;
 
-    // 1. 深度着色与点云导出
+    // 1. 基础匹配参数
+    QSpinBox* procWidthSpin_        = nullptr;
+    QSpinBox* numDispSpin_          = nullptr;
+    QSpinBox* blockSizeSpin_        = nullptr;
+
+    // 2. 深度着色与点云导出
     QDoubleSpinBox* depthNearSpin_  = nullptr;
     QDoubleSpinBox* depthFarSpin_   = nullptr;
     QDoubleSpinBox* maxCloudSpin_   = nullptr;
     QSpinBox* plyStrideSpin_        = nullptr;
+    QDoubleSpinBox* plyEdgeJumpSpin_= nullptr;
 
     // 2. WLS 滤波参数
     QDoubleSpinBox* wlsLambdaSpin_  = nullptr;
     QDoubleSpinBox* wlsSigmaSpin_   = nullptr;
+    QDoubleSpinBox* wlsConfSpin_    = nullptr;
 };

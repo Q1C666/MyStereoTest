@@ -150,8 +150,14 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
         result.disparity.setTo(static_cast<float>(minDisp), ~preValid);
     }
 
-    // 剔除未匹配像素及校正黑边外区域（会聚梯形画幅外像素为纯黑 0）
+    // 剔除未匹配像素、WLS 低置信度遮挡区及校正黑边外区域（会聚梯形画幅外像素为纯黑 0）
     cv::Mat validMask = (result.disparity >= invalidThresh);
+    if (safeParams.useWlsFilter && wlsFilter_ && safeParams.wlsConfidenceThresh > 0.0) {
+        const cv::Mat confMap = wlsFilter_->getConfidenceMap();
+        if (!confMap.empty() && confMap.size() == validMask.size()) {
+            validMask &= (confMap >= static_cast<float>(safeParams.wlsConfidenceThresh));
+        }
+    }
     if (calib.isConvergent) {
         cv::Mat insideLeft = (grayL > 2);
         cv::erode(insideLeft, insideLeft, cv::getStructuringElement(cv::MORPH_RECT, cv::Size(5, 5)));

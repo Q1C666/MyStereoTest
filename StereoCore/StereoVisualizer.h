@@ -23,10 +23,11 @@ public:
     // 深度图指定距离区间 [nearM, farM] 伪彩渲染（近处暖色、远处冷色，无效区为纯黑）
     cv::Mat colorizeDepth(const cv::Mat& depthMap, float nearM, float farM) const;
 
-    // 导出标准 ASCII .ply 彩色点云，返回实际写入点数
+    // 导出标准 ASCII .ply 彩色点云，返回实际写入点数（maxEdgeJumpPct>0 时剔除深度跳变飞点）
     size_t savePly(const std::string& filePath,
                    const cv::Mat& points3D,
                    const cv::Mat& colorBgr,
                    float maxDepthM,
-                   int stride = 2) const;
+                   int stride = 2,
+                   float maxEdgeJumpPct = 0.0f) const;
 };

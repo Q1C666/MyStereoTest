@@ -17,69 +17,12 @@ CalibInfoDialog::CalibInfoDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(QStringLiteral(u"相机标定参数详情"));
     resize(1060, 360);
 
-    setStyleSheet(QStringLiteral(uR"(
-        QDialog {
-            background-color: #F1F5F9;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            color: #1E293B;
-        }
-        QFrame.card {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-        }
-        QLabel.cardTitle {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0F172A;
-        }
-        QLabel.subHeading {
-            font-size: 11.5px;
-            font-weight: 600;
-            color: #64748B;
-        }
-        QLabel.badge {
-            background-color: #EFF6FF;
-            color: #1D4ED8;
-            border: 1px solid #BFDBFE;
-            border-radius: 10px;
-            padding: 2px 9px;
-            font-size: 11px;
-            font-weight: 600;
-        }
-        QLabel.matCell {
-            background-color: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 5px;
-            padding: 5px 6px;
-            font-family: "Consolas", "Cascadia Mono", monospace;
-            font-size: 12px;
-            color: #0F172A;
-        }
-        QFrame.paramChip {
-            background-color: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 6px;
-        }
-        QLabel.chipKey {
-            font-size: 10.5px;
-            font-weight: 600;
-            color: #64748B;
-        }
-        QLabel.chipVal {
-            font-size: 11.5px;
-            font-weight: 600;
-            color: #0F172A;
-            font-family: "Consolas", "Cascadia Mono", monospace;
-        }
-    )"));
-
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 12, 14, 14);
     root->setSpacing(10);
 
     metaLabel_ = new QLabel(QStringLiteral(u"尚无标定数据"), this);
-    metaLabel_->setStyleSheet(QStringLiteral(u"color: #475569; font-size: 12px; font-weight: 600;"));
+    metaLabel_->setStyleSheet(QStringLiteral(u"color: #4B5563; font-size: 12px; font-weight: 600;"));
     root->addWidget(metaLabel_);
 
     auto* row = new QHBoxLayout();

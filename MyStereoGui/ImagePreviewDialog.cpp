@@ -12,14 +12,13 @@ ImagePreviewDialog::ImagePreviewDialog(const QString& title, QWidget* parent)
     : QDialog(parent) {
     setWindowTitle(title);
     resize(1120, 520);
-    setStyleSheet(QStringLiteral(u"QDialog { background-color: #F1F5F9; font-family: \"Microsoft YaHei UI\", \"Segoe UI\", sans-serif; }"));
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 10, 12, 12);
     layout->setSpacing(8);
 
     captionLabel_ = new QLabel(this);
-    captionLabel_->setStyleSheet(QStringLiteral(u"color: #475569; font-size: 12px;"));
+    captionLabel_->setStyleSheet(QStringLiteral(u"color: #4B5563; font-size: 12px;"));
     captionLabel_->hide();
 
     imageView_ = new ImageViewWidget(this, QStringLiteral(u"暂无可显示图像"));

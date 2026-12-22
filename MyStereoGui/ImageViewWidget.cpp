@@ -9,12 +9,15 @@
 #include <QImage>
 #include <QResizeEvent>
 
+#include <algorithm>
+#include <cmath>
+
 ImageViewWidget::ImageViewWidget(QWidget* parent, const QString& placeholder)
     : QLabel(parent) {
     setAlignment(Qt::AlignCenter);
     setMinimumSize(320, 220);
     setStyleSheet(QStringLiteral(
-        u"background-color: #14181F; color: #94A3B8; border-radius: 8px; font-size: 13px;"));
+        u"background-color: #1C1F26; color: #9CA3AF; border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px;"));
     setText(placeholder);
 }
 
@@ -68,5 +71,12 @@ void ImageViewWidget::updateScaledPixmap() {
     if (targetSize.width() < 2 || targetSize.height() < 2) {
         return;
     }
-    setPixmap(sourcePixmap_.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    // 适配高 DPI 缩放（125%/150%/200%），保持深度图与高分相机预览锐利
+    const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+    const QSize targetPx(
+        std::max(2, static_cast<int>(std::lround(targetSize.width() * dpr))),
+        std::max(2, static_cast<int>(std::lround(targetSize.height() * dpr))));
+    QPixmap scaled = sourcePixmap_.scaled(targetPx, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    scaled.setDevicePixelRatio(dpr);
+    setPixmap(scaled);
 }

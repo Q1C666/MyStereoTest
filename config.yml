@@ -9,13 +9,15 @@ blockSize: 5
 useWlsFilter: 1
 wlsLambda: 8000.
 wlsSigma: 1.5
+wlsConfidenceThresh: 88.
 autoDepthRange: 1
 depthNearM: 0.5
 depthFarM: 10.
 maxCloudDepthM: 6.
 plyStride: 2
+plyEdgeJumpPct: 2.
 datasetDir: data
-testPairIndex: 0
+testPairIndex: 1
 forceRecalibrate: 0
 leftCameraSerial: DA4278831
 rightCameraSerial: DA4278938

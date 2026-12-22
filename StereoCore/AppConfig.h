@@ -16,6 +16,7 @@ struct MatcherParams {
     bool useWlsFilter = false;  // 是否启用 OpenCV ximgproc WLS 边缘引导去噪滤波
     double wlsLambda = 8000.0;  // WLS 平滑正则强度
     double wlsSigma  = 1.5;     // WLS 对原图边缘的颜色敏感度
+    double wlsConfidenceThresh = 128.0; // WLS 置信度过滤阈值（0~255，0=关闭）
 
     bool operator==(const MatcherParams&) const = default;
 
@@ -39,6 +40,7 @@ struct AppConfig {
     float depthFarM      = 10.0f;         // 手动深度伪彩最远端（米）
     float maxCloudDepthM = 6.0f;          // 导出点云保留的最大深度（米）
     int plyStride        = 2;             // 点云下采样步长（每 N 个有效点保存 1 个）
+    float plyEdgeJumpPct = 2.0f;          // 点云边缘深度跳变剔除阈值（占当前深度 %，0=关闭）
 
     // 4. 运行与数据源控制
     std::string datasetDir = "data";      // 当前活动数据源目录（"data" 或 "demo_data"）

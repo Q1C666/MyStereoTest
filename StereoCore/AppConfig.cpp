@@ -18,6 +18,7 @@ void MatcherParams::sanitize() {
     }
     wlsLambda = std::max(100.0, wlsLambda);
     wlsSigma  = std::clamp(wlsSigma, 0.1, 5.0);
+    wlsConfidenceThresh = std::clamp(wlsConfidenceThresh, 0.0, 255.0);
 }
 
 std::string AppConfig::projectRoot() const {
@@ -102,6 +103,7 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readBoolIfPresent(storage, "useWlsFilter", matcher.useWlsFilter);
         readIfPresent(storage, "wlsLambda", matcher.wlsLambda);
         readIfPresent(storage, "wlsSigma", matcher.wlsSigma);
+        readIfPresent(storage, "wlsConfidenceThresh", matcher.wlsConfidenceThresh);
         matcher.sanitize();
 
         readBoolIfPresent(storage, "autoDepthRange", autoDepthRange);
@@ -110,6 +112,8 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readIfPresent(storage, "maxCloudDepthM", maxCloudDepthM);
         readIfPresent(storage, "plyStride", plyStride);
         plyStride = std::max(1, plyStride);
+        readIfPresent(storage, "plyEdgeJumpPct", plyEdgeJumpPct);
+        plyEdgeJumpPct = std::clamp(plyEdgeJumpPct, 0.0f, 50.0f);
 
         readIfPresent(storage, "datasetDir", datasetDir);
         datasetDir = normalizeDatasetDir(datasetDir);
@@ -146,11 +150,13 @@ bool AppConfig::saveToFile(const std::string& path) const {
     storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
     storage << "wlsLambda"         << safeMatcher.wlsLambda;
     storage << "wlsSigma"          << safeMatcher.wlsSigma;
+    storage << "wlsConfidenceThresh" << safeMatcher.wlsConfidenceThresh;
     storage << "autoDepthRange"    << (autoDepthRange ? 1 : 0);
     storage << "depthNearM"        << depthNearM;
     storage << "depthFarM"         << depthFarM;
     storage << "maxCloudDepthM"    << maxCloudDepthM;
     storage << "plyStride"         << std::max(1, plyStride);
+    storage << "plyEdgeJumpPct"    << std::clamp(plyEdgeJumpPct, 0.0f, 50.0f);
     storage << "datasetDir"        << normalizeDatasetDir(datasetDir);
     storage << "testPairIndex"     << std::max(0, testPairIndex);
     storage << "forceRecalibrate"  << (forceRecalibrate ? 1 : 0);

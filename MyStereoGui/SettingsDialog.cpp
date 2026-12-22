@@ -18,47 +18,7 @@
 SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
     : QDialog(parent), baseCfg_(initialCfg) {
     setWindowTitle(QStringLiteral(u"参数设置（config.yml）"));
-    resize(540, 360);
-
-    setStyleSheet(QStringLiteral(uR"(
-        QDialog {
-            background-color: #F1F5F9;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            color: #1E293B;
-        }
-        QFrame.card {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-        }
-        QLabel.cardTitle {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0F172A;
-        }
-        QLabel.hint {
-            font-size: 11px;
-            color: #64748B;
-        }
-        QPushButton#applyBtn {
-            background-color: #2563EB;
-            color: #FFFFFF;
-            font-weight: 600;
-            border: none;
-            border-radius: 6px;
-            padding: 6px 16px;
-        }
-        QPushButton#applyBtn:hover { background-color: #1D4ED8; }
-        QPushButton.secBtn {
-            background-color: #FFFFFF;
-            color: #1E293B;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-            padding: 6px 14px;
-            font-weight: 600;
-        }
-        QPushButton.secBtn:hover { background-color: #EFF6FF; border-color: #93C5FD; }
-    )"));
+    resize(540, 560);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 14, 14, 14);
@@ -119,7 +79,24 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
         grid->addWidget(editor, row, 1, Qt::AlignRight);
     };
 
-    // 1. 深度着色与点云导出
+    // 1. 基础匹配参数
+    {
+        QGridLayout* g = nullptr;
+        QFrame* c = makeCard(
+            QStringLiteral(u"基础匹配参数"),
+            QStringLiteral(u"控制缩放宽度与 SGBM 视差搜索窗口"),
+            g);
+
+        procWidthSpin_ = makeSpin(320, 3200, 100, c);
+        numDispSpin_   = makeSpin(16, 1024, 16, c);
+        blockSizeSpin_ = makeSpin(3, 21, 2, c);
+
+        addRow(g, 0, QStringLiteral(u"处理宽度（像素）："), procWidthSpin_);
+        addRow(g, 1, QStringLiteral(u"视差搜索范围（16 的倍数）："), numDispSpin_);
+        addRow(g, 2, QStringLiteral(u"匹配块边长（奇数，典型 5）："), blockSizeSpin_);
+    }
+
+    // 2. 深度着色与点云导出
     {
         QGridLayout* g = nullptr;
         QFrame* c = makeCard(
@@ -129,13 +106,15 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
 
         depthNearSpin_ = makeDoubleSpin(0.02, 50.0, 0.05, 2, c);
         depthFarSpin_  = makeDoubleSpin(0.05, 100.0, 0.10, 2, c);
-        maxCloudSpin_  = makeDoubleSpin(0.10, 100.0, 0.10, 2, c);
-        plyStrideSpin_ = makeSpin(1, 16, 1, c);
+        maxCloudSpin_   = makeDoubleSpin(0.10, 100.0, 0.10, 2, c);
+        plyStrideSpin_  = makeSpin(1, 16, 1, c);
+        plyEdgeJumpSpin_= makeDoubleSpin(0.0, 20.0, 0.5, 1, c);
 
         addRow(g, 0, QStringLiteral(u"深度图最近色标（米）："), depthNearSpin_);
         addRow(g, 1, QStringLiteral(u"深度图最远色标（米）："), depthFarSpin_);
         addRow(g, 2, QStringLiteral(u"点云保留最大深度（米）："), maxCloudSpin_);
         addRow(g, 3, QStringLiteral(u"点云抽稀步长（1=全密度，2=隔点）："), plyStrideSpin_);
+        addRow(g, 4, QStringLiteral(u"边缘深度跳变剔除（%，0=关闭）："), plyEdgeJumpSpin_);
     }
 
     // 2. WLS 滤波参数
@@ -148,9 +127,11 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
 
         wlsLambdaSpin_ = makeDoubleSpin(100.0, 50000.0, 500.0, 0, c);
         wlsSigmaSpin_  = makeDoubleSpin(0.1, 5.0, 0.1, 2, c);
+        wlsConfSpin_   = makeDoubleSpin(0.0, 255.0, 8.0, 0, c);
 
         addRow(g, 0, QStringLiteral(u"平滑强度 Lambda（典型 8000）："), wlsLambdaSpin_);
         addRow(g, 1, QStringLiteral(u"边缘敏感度 Sigma（越小越贴合边界）："), wlsSigmaSpin_);
+        addRow(g, 2, QStringLiteral(u"置信度过滤阈值（0~255，0=关闭）："), wlsConfSpin_);
     }
 
     root->addStretch();
@@ -181,13 +162,19 @@ SettingsDialog::SettingsDialog(const AppConfig& initialCfg, QWidget* parent)
 }
 
 void SettingsDialog::applyToControls(const AppConfig& cfg) {
+    procWidthSpin_->setValue(std::clamp(cfg.procWidth, procWidthSpin_->minimum(), procWidthSpin_->maximum()));
+    numDispSpin_->setValue(std::clamp(cfg.matcher.numDisp, numDispSpin_->minimum(), numDispSpin_->maximum()));
+    blockSizeSpin_->setValue(std::clamp(cfg.matcher.blockSize, blockSizeSpin_->minimum(), blockSizeSpin_->maximum()));
+
     depthNearSpin_->setValue(cfg.depthNearM);
     depthFarSpin_->setValue(cfg.depthFarM);
     maxCloudSpin_->setValue(cfg.maxCloudDepthM);
     plyStrideSpin_->setValue(cfg.plyStride);
+    plyEdgeJumpSpin_->setValue(cfg.plyEdgeJumpPct);
 
     wlsLambdaSpin_->setValue(cfg.matcher.wlsLambda);
     wlsSigmaSpin_->setValue(cfg.matcher.wlsSigma);
+    wlsConfSpin_->setValue(cfg.matcher.wlsConfidenceThresh);
 }
 
 void SettingsDialog::resetDefaults() {
@@ -203,13 +190,19 @@ void SettingsDialog::onAcceptClicked() {
 
 AppConfig SettingsDialog::config() const {
     AppConfig cfg = baseCfg_;
+    cfg.procWidth         = procWidthSpin_->value();
+    cfg.matcher.numDisp   = numDispSpin_->value();
+    cfg.matcher.blockSize = blockSizeSpin_->value();
+
     cfg.depthNearM        = static_cast<float>(depthNearSpin_->value());
     cfg.depthFarM         = std::max(cfg.depthNearM + 0.02f, static_cast<float>(depthFarSpin_->value()));
     cfg.maxCloudDepthM    = static_cast<float>(maxCloudSpin_->value());
     cfg.plyStride         = plyStrideSpin_->value();
+    cfg.plyEdgeJumpPct    = static_cast<float>(plyEdgeJumpSpin_->value());
 
     cfg.matcher.wlsLambda = wlsLambdaSpin_->value();
     cfg.matcher.wlsSigma  = wlsSigmaSpin_->value();
+    cfg.matcher.wlsConfidenceThresh = wlsConfSpin_->value();
     cfg.matcher.sanitize();
     return cfg;
 }

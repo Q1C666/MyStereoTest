@@ -95,55 +95,6 @@ void CameraPreviewDialog::closeEvent(QCloseEvent* event) {
 }
 
 void CameraPreviewDialog::setupUi() {
-    setStyleSheet(QStringLiteral(uR"(
-        QDialog {
-            background-color: #F1F5F9;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            color: #1E293B;
-        }
-        QFrame#camCtrlBar, QFrame.camCard {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-        }
-        QLabel.camHeader {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0F172A;
-        }
-        QLabel.camStats {
-            font-size: 12px;
-            color: #475569;
-            font-family: "Consolas", "Microsoft YaHei UI", sans-serif;
-        }
-        QPushButton#primaryCamBtn {
-            background-color: #2563EB;
-            color: #FFFFFF;
-            font-weight: 600;
-            border: none;
-            border-radius: 6px;
-            padding: 5px 16px;
-        }
-        QPushButton#primaryCamBtn:hover { background-color: #1D4ED8; }
-        QPushButton#primaryCamBtn:disabled { background-color: #93C5FD; }
-        QPushButton#primaryCamBtn[streaming="true"] {
-            background-color: #DC2626;
-        }
-        QPushButton#primaryCamBtn[streaming="true"]:hover {
-            background-color: #B91C1C;
-        }
-        QPushButton.secCamBtn {
-            background-color: #F8FAFC;
-            color: #1E293B;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-            padding: 5px 12px;
-            font-weight: 600;
-        }
-        QPushButton.secCamBtn:hover { background-color: #EFF6FF; border-color: #93C5FD; }
-        QPushButton.secCamBtn:disabled { color: #94A3B8; background-color: #F8FAFC; }
-    )"));
-
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(12, 12, 12, 12);
     root->setSpacing(10);
@@ -191,7 +142,7 @@ void CameraPreviewDialog::setupUi() {
 
     captureCountLabel_ = new QLabel(QStringLiteral(u"0 对"), ctrlBar);
     captureCountLabel_->setStyleSheet(QStringLiteral(
-        u"background-color: #F1F5F9; color: #334155; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+        u"background-color: #F3F4F6; color: #374151; border: 1px solid #E5E7EB; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
 
     row1->addWidget(refreshBtn_);
     row1->addWidget(new QLabel(QStringLiteral(u"左："), ctrlBar));
@@ -248,7 +199,7 @@ void CameraPreviewDialog::setupUi() {
     wbBtn_ = makeSecBtn(QStringLiteral(u"一键白平衡"));
 
     infoLabel_ = new QLabel(QStringLiteral(u"未连接相机"), ctrlBar);
-    infoLabel_->setStyleSheet(QStringLiteral(u"color: #475569; font-size: 12px;"));
+    infoLabel_->setStyleSheet(QStringLiteral(u"color: #4B5563; font-size: 12px;"));
 
     row2->addWidget(new QLabel(QStringLiteral(u"调参目标："), ctrlBar));
     row2->addWidget(targetCombo_);
@@ -271,9 +222,7 @@ void CameraPreviewDialog::setupUi() {
     // -------------------- 错误横幅 --------------------
     errorBanner_ = new QLabel(this);
     errorBanner_->setWordWrap(true);
-    errorBanner_->setStyleSheet(QStringLiteral(
-        u"background-color: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA;"
-        u"border-radius: 8px; padding: 7px 12px; font-size: 12px;"));
+    errorBanner_->setProperty("class", "errorBanner");
     errorBanner_->hide();
     root->addWidget(errorBanner_);
 
@@ -567,13 +516,13 @@ void CameraPreviewDialog::updateCaptureModeUi() {
     if (countL == countR) {
         captureCountLabel_->setText(QStringLiteral(u"已有 %1 对").arg(static_cast<qulonglong>(countL)));
         captureCountLabel_->setStyleSheet(QStringLiteral(
-            u"background-color: #F1F5F9; color: #334155; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+            u"background-color: #F3F4F6; color: #374151; border: 1px solid #E5E7EB; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
     } else {
         captureCountLabel_->setText(QStringLiteral(u"左 %1 / 右 %2")
             .arg(static_cast<qulonglong>(countL))
             .arg(static_cast<qulonglong>(countR)));
         captureCountLabel_->setStyleSheet(QStringLiteral(
-            u"background-color: #FEF3C7; color: #92400E; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
+            u"background-color: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; border-radius: 6px; padding: 3px 8px; font-size: 11.5px;"));
     }
 }
 

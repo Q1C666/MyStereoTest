@@ -29,48 +29,6 @@ CalibDialog::CalibDialog(const AppConfig& cfg,
     setWindowTitle(QStringLiteral(u"双目标定"));
     resize(740, 680);
 
-    setStyleSheet(QStringLiteral(uR"(
-        QDialog {
-            background-color: #F1F5F9;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-            color: #1E293B;
-        }
-        QFrame.card {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-        }
-        QLabel.cardTitle {
-            font-size: 13px;
-            font-weight: 700;
-            color: #0F172A;
-        }
-        QLabel.hint {
-            font-size: 11px;
-            color: #64748B;
-        }
-        QPushButton#runCalibBtn {
-            background-color: #2563EB;
-            color: #FFFFFF;
-            font-weight: 600;
-            border: none;
-            border-radius: 6px;
-            padding: 6px 18px;
-        }
-        QPushButton#runCalibBtn:hover { background-color: #1D4ED8; }
-        QPushButton#runCalibBtn:disabled { background-color: #93C5FD; }
-        QPushButton.secBtn {
-            background-color: #FFFFFF;
-            color: #1E293B;
-            border: 1px solid #CBD5E1;
-            border-radius: 6px;
-            padding: 5px 12px;
-            font-weight: 600;
-        }
-        QPushButton.secBtn:hover { background-color: #EFF6FF; border-color: #93C5FD; }
-        QPushButton.secBtn:disabled { color: #94A3B8; background-color: #F8FAFC; }
-    )"));
-
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 14, 14, 14);
     root->setSpacing(10);
@@ -87,7 +45,7 @@ CalibDialog::CalibDialog(const AppConfig& cfg,
         QStringLiteral(u"目标数据源：%1  |  标定结果将保存为默认档案：%2")
             .arg(datasetTitle, cacheName),
         this);
-    metaLabel->setStyleSheet(QStringLiteral(u"color: #334155; font-size: 12px; font-weight: 600;"));
+    metaLabel->setStyleSheet(QStringLiteral(u"color: #4B5563; font-size: 12px; font-weight: 600;"));
     root->addWidget(metaLabel);
 
     auto makeCard = [&](const QString& titleText, const QString& hintText, QVBoxLayout*& bodyOut) {
@@ -213,9 +171,7 @@ CalibDialog::CalibDialog(const AppConfig& cfg,
     // 3. 错误提示与结果摘要
     errorBanner_ = new QLabel(this);
     errorBanner_->setWordWrap(true);
-    errorBanner_->setStyleSheet(QStringLiteral(
-        u"background-color: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA;"
-        u"border-radius: 8px; padding: 7px 12px; font-size: 12px;"));
+    errorBanner_->setProperty("class", "errorBanner");
     errorBanner_->hide();
     root->addWidget(errorBanner_);
 
@@ -241,7 +197,7 @@ CalibDialog::CalibDialog(const AppConfig& cfg,
         resultLabel_ = new QLabel(QStringLiteral(u"尚未执行标定"), card);
         resultLabel_->setWordWrap(true);
         resultLabel_->setStyleSheet(QStringLiteral(
-            u"font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif; font-size: 12px; color: #334155;"));
+            u"font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif; font-size: 12px; color: #4B5563;"));
         body->addWidget(resultLabel_);
 
         previewView_ = new ImageViewWidget(card, QStringLiteral(u"执行双目标定后，在此展示首对有效标定图的左右角点检测结果"));
@@ -383,7 +339,7 @@ void CalibDialog::showResultSummary(const StereoCalibData& calib) {
     }
     resultLabel_->setText(text);
     resultLabel_->setStyleSheet(QStringLiteral(
-        u"font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif; font-size: 12px; color: #0F172A;"));
+        u"font-family: \"Consolas\", \"Microsoft YaHei UI\", sans-serif; font-size: 12px; color: #111827;"));
 
     if (!calib.cornerPreviewBgr.empty()) {
         previewBgr_ = calib.cornerPreviewBgr;
