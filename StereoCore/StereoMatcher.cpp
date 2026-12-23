@@ -3,6 +3,7 @@
 // =====================================================================
 
 #include "StereoMatcher.h"
+#include "PatchMatchMatcher.h"
 
 #include <opencv2/imgproc.hpp>
 
@@ -250,7 +251,15 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
                                             int manualNumDisp,
                                             int& outMinDisp,
                                             int& outNumDisp,
-                                            const cv::Mat& roiMask) {
+                                            const cv::Mat& roiMask,
+                                            cv::Mat* outCoarseDisp,
+                                            float* outCoarseInvalid) {
+    if (outCoarseDisp) {
+        outCoarseDisp->release();
+    }
+    if (outCoarseInvalid) {
+        *outCoarseInvalid = -1e8f;
+    }
     const int maxFullNum = maxSafeNumDisp(grayL.cols);
 
     // 缩小到 1/4（约 350 px 宽）做宽视差粗搜，耗时约 10~25 ms，同时兼容平行近/远景与任意会聚夹角
@@ -279,6 +288,12 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
 
     cv::Mat disp16;
     coarse->compute(cL, cR, disp16);
+    if (outCoarseDisp) {
+        disp16.convertTo(*outCoarseDisp, CV_32FC1, 1.0 / 16.0);
+        if (outCoarseInvalid) {
+            *outCoarseInvalid = static_cast<float>(cMin) + 1.0f;
+        }
+    }
 
     const double q23 = Qscaled.at<double>(2, 3);  // fScaled
     const double q32 = Qscaled.at<double>(3, 2);  // 1 / B
@@ -402,57 +417,79 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
         bandMask = (rawGrayL(rowBand) > 4);
     }
 
+    const bool usePatchMatch = (safeParams.algorithm == StereoAlgorithm::PatchMatch);
+
     int minDisp = 0;
     int numDisp = safeParams.numDisp;
+    cv::Mat coarseDisp;
+    float coarseInvalid = -1e8f;
     if (calib.isConvergent || safeParams.autoNumDisp) {
         estimateDisparityWindow(
             bandGrayL, bandGrayR, Qscaled, calib.isConvergent,
-            safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp, bandMask);
+            safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp, bandMask,
+            usePatchMatch ? &coarseDisp : nullptr,
+            usePatchMatch ? &coarseInvalid : nullptr);
     }
     numDisp = std::clamp(numDisp, 16, maxSafeNumDisp(rawGrayL.cols));
-    ensureMatchers(safeParams, minDisp, numDisp);
 
     StereoResult result;
-    result.usedWls = safeParams.useWlsFilter;
+    result.usedAlgorithm = safeParams.algorithm;
+    result.usedWls = (!usePatchMatch && safeParams.useWlsFilter);
     result.usedMinDisp = minDisp;
     result.usedNumDisp = numDisp;
     if (useLaserRoi) {
         result.roiRect = laserRect;
     }
 
-    cv::Mat disp16s, bandDisp;
-    leftMatcher_->compute(bandGrayL, bandGrayR, disp16s);
-
-    const float invalidThresh = static_cast<float>(minDisp) + 0.5f;
-    if (safeParams.useWlsFilter && rightMatcher_ && wlsFilter_) {
-        cv::Mat dispRight16s, filtered16s;
-        rightMatcher_->compute(bandGrayR, bandGrayL, dispRight16s);
-        cv::Mat wlsGuide = bandSmallL;
-        if (useLaserRoi) {
-            // 抹平高频激光网格线，避免 WLS 将激光条纹误判为物体几何边界
-            cv::GaussianBlur(bandSmallL, wlsGuide, cv::Size(0, 0), 3.0);
-        }
-        wlsFilter_->filter(disp16s, wlsGuide, filtered16s, dispRight16s);
-        filtered16s.convertTo(bandDisp, CV_32FC1, 1.0 / 16.0);
-    } else {
-        disp16s.convertTo(bandDisp, CV_32FC1, 1.0 / 16.0);
-        const cv::Mat preValid = (bandDisp >= invalidThresh);
-        bandDisp.setTo(static_cast<float>(minDisp), ~preValid);
-        cv::medianBlur(bandDisp, bandDisp, 3);
-        bandDisp.setTo(static_cast<float>(minDisp), ~preValid);
-    }
-
-    // 将行带视差填回全图坐标，确保 reprojectImageTo3D 沿用原图 Q 矩阵主点 cy 无偏移
-    result.disparity = cv::Mat(smallL.size(), CV_32FC1, cv::Scalar(static_cast<float>(minDisp)));
-    bandDisp.copyTo(result.disparity(rowBand));
-
-    // 剔除未匹配像素、WLS 低置信度遮挡区、激光外背景及校正黑边外区域
+    cv::Mat bandDisp;
     cv::Mat validMask = cv::Mat::zeros(smallL.size(), CV_8UC1);
-    validMask(rowBand) = (bandDisp >= invalidThresh);
-    if (safeParams.useWlsFilter && wlsFilter_ && safeParams.wlsConfidenceThresh > 0.0) {
-        const cv::Mat confMap = wlsFilter_->getConfidenceMap();
-        if (!confMap.empty() && confMap.size() == bandDisp.size()) {
-            validMask(rowBand) &= (confMap >= static_cast<float>(safeParams.wlsConfidenceThresh));
+    if (usePatchMatch) {
+        cv::Mat bandValid;
+        PatchMatchMatcher::compute(
+            bandSmallL, smallR(rowBand), bandGrayL, bandGrayR,
+            minDisp, numDisp, bandDisp, bandValid,
+            coarseDisp, coarseInvalid,
+            bandMask,
+            useLaserRoi);
+        result.disparity = cv::Mat(smallL.size(), CV_32FC1, cv::Scalar(static_cast<float>(minDisp)));
+        bandDisp.copyTo(result.disparity(rowBand));
+        bandValid.copyTo(validMask(rowBand));
+    } else {
+        ensureMatchers(safeParams, minDisp, numDisp);
+
+        cv::Mat disp16s;
+        leftMatcher_->compute(bandGrayL, bandGrayR, disp16s);
+
+        const float invalidThresh = static_cast<float>(minDisp) + 0.5f;
+        if (safeParams.useWlsFilter && rightMatcher_ && wlsFilter_) {
+            cv::Mat dispRight16s, filtered16s;
+            rightMatcher_->compute(bandGrayR, bandGrayL, dispRight16s);
+            cv::Mat wlsGuide = bandSmallL;
+            if (useLaserRoi) {
+                // 抹平高频激光网格线，避免 WLS 将激光条纹误判为物体几何边界
+                cv::GaussianBlur(bandSmallL, wlsGuide, cv::Size(0, 0), 3.0);
+            }
+            wlsFilter_->filter(disp16s, wlsGuide, filtered16s, dispRight16s);
+            filtered16s.convertTo(bandDisp, CV_32FC1, 1.0 / 16.0);
+        } else {
+            disp16s.convertTo(bandDisp, CV_32FC1, 1.0 / 16.0);
+            const cv::Mat preValid = (bandDisp >= invalidThresh);
+            bandDisp.setTo(static_cast<float>(minDisp), ~preValid);
+            cv::medianBlur(bandDisp, bandDisp, 3);
+            bandDisp.setTo(static_cast<float>(minDisp), ~preValid);
+        }
+
+        // 将行带视差填回全图坐标，确保 reprojectImageTo3D 沿用原图 Q 矩阵主点 cy 无偏移
+        result.disparity = cv::Mat(smallL.size(), CV_32FC1, cv::Scalar(static_cast<float>(minDisp)));
+        bandDisp.copyTo(result.disparity(rowBand));
+
+        // 剔除未匹配像素、WLS 低置信度遮挡区、激光外背景及校正黑边外区域
+        validMask(rowBand) = (bandDisp >= invalidThresh);
+        if (safeParams.useWlsFilter && wlsFilter_ && safeParams.wlsConfidenceThresh > 0.0) {
+            const cv::Mat confMap = wlsFilter_->getConfidenceMap();
+            if (!confMap.empty() && confMap.size() == bandDisp.size()) {
+                validMask(rowBand) &= (confMap >= static_cast<float>(safeParams.wlsConfidenceThresh));
+            }
         }
     }
     cv::Mat allowedMask;

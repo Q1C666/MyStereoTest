@@ -71,6 +71,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="AppConfig.h" />
+    <ClInclude Include="PatchMatchMatcher.h" />
     <ClInclude Include="StereoCalibrator.h" />
     <ClInclude Include="StereoMatcher.h" />
     <ClInclude Include="StereoPipeline.h" />
@@ -78,6 +79,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AppConfig.cpp" />
+    <ClCompile Include="PatchMatchMatcher.cpp" />
     <ClCompile Include="StereoCalibrator.cpp" />
     <ClCompile Include="StereoMatcher.cpp" />
     <ClCompile Include="StereoPipeline.cpp" />

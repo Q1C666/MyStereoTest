@@ -184,6 +184,17 @@ void MainWindow::setupUi() {
         runBtn_->setObjectName(QStringLiteral(u"runBtn"));
         sideV->addWidget(runBtn_);
 
+        auto* algoRow = new QHBoxLayout();
+        algoRow->setSpacing(6);
+        algoCombo_ = new QComboBox(sidePanel);
+        algoCombo_->setFixedHeight(28);
+        algoCombo_->addItem(QStringLiteral(u"SGBM（标准）"), static_cast<int>(StereoAlgorithm::SGBM));
+        algoCombo_->addItem(QStringLiteral(u"PatchMatch（斜面）"), static_cast<int>(StereoAlgorithm::PatchMatch));
+        algoCombo_->setToolTip(QStringLiteral(u"SGBM：速度快、经典动态规划；PatchMatch：倾斜平面匹配，适合大夹角斜面与曲面物体"));
+        algoRow->addWidget(new QLabel(QStringLiteral(u"匹配算法"), sidePanel));
+        algoRow->addWidget(algoCombo_, 1);
+        sideV->addLayout(algoRow);
+
         auto* optRow = new QHBoxLayout();
         optRow->setSpacing(8);
         wlsCheck_      = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
@@ -405,6 +416,12 @@ void MainWindow::setupUi() {
     connect(depthView_, &ImageViewWidget::pixelHovered, this, &MainWindow::onDepthPixelHovered);
     connect(depthView_, &ImageViewWidget::pixelLeft,    this, &MainWindow::onDepthPixelLeft);
     connect(depthView_, &ImageViewWidget::pixelClicked, this, &MainWindow::onDepthPixelClicked);
+    connect(algoCombo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        const bool isPm = (algoCombo_->currentData().toInt() == static_cast<int>(StereoAlgorithm::PatchMatch));
+        wlsCheck_->setEnabled(!isPm);
+        cfg_ = buildConfigFromUi();
+        cfg_.saveToFile(cfg_.configPath());
+    });
     connect(wlsCheck_, &QCheckBox::clicked, this, [this](bool) {
         cfg_ = buildConfigFromUi();
         cfg_.saveToFile(cfg_.configPath());
@@ -429,7 +446,13 @@ void MainWindow::applyConfigToUi(const AppConfig& cfg) {
         datasetCombo_->setCurrentIndex(dsIdx >= 0 ? dsIdx : 0);
     }
     pairSpin_->setValue(std::clamp(cfg.testPairIndex + 1, pairSpin_->minimum(), pairSpin_->maximum()));
+    {
+        const QSignalBlocker blockAlgo(algoCombo_);
+        const int algoIdx = algoCombo_->findData(static_cast<int>(cfg.matcher.algorithm));
+        algoCombo_->setCurrentIndex(algoIdx >= 0 ? algoIdx : 0);
+    }
     wlsCheck_->setChecked(cfg.matcher.useWlsFilter);
+    wlsCheck_->setEnabled(cfg.matcher.algorithm != StereoAlgorithm::PatchMatch);
     laserRoiCheck_->setChecked(cfg.matcher.autoLaserRoi);
 
     imageTabs_->setTabText(
@@ -442,6 +465,9 @@ AppConfig MainWindow::buildConfigFromUi() const {
     AppConfig cfg = cfg_;
     cfg.datasetDir             = datasetCombo_->currentData().toString().toStdString();
     cfg.testPairIndex          = pairSpin_->value() - 1;
+    cfg.matcher.algorithm      = (algoCombo_->currentData().toInt() == static_cast<int>(StereoAlgorithm::PatchMatch))
+        ? StereoAlgorithm::PatchMatch
+        : StereoAlgorithm::SGBM;
     cfg.matcher.useWlsFilter   = wlsCheck_->isChecked();
     cfg.matcher.autoLaserRoi   = laserRoiCheck_->isChecked();
     cfg.forceRecalibrate       = false;
@@ -683,6 +709,7 @@ void MainWindow::onRunClicked() {
 
     isRunning_ = true;
     datasetCombo_->setEnabled(false);
+    algoCombo_->setEnabled(false);
     deletePairBtn_->setEnabled(false);
     calibBtn_->setEnabled(false);
     calibDlgBtn_->setEnabled(false);
@@ -737,6 +764,7 @@ void MainWindow::onRunClicked() {
 void MainWindow::applyResult(const RunResult& res) {
     isRunning_ = false;
     datasetCombo_->setEnabled(true);
+    algoCombo_->setEnabled(true);
     calibBtn_->setEnabled(true);
     calibDlgBtn_->setEnabled(true);
     runBtn_->setEnabled(true);
@@ -793,13 +821,17 @@ void MainWindow::applyResult(const RunResult& res) {
         .arg(lastFrame_.procSize.width).arg(lastFrame_.procSize.height));
     sumElapsed_->setText(QStringLiteral(u"%1 秒").arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
+    const QString algoTag = (lastFrame_.stereo.usedAlgorithm == StereoAlgorithm::PatchMatch)
+        ? QStringLiteral(u"PatchMatch")
+        : (lastFrame_.stereo.usedWls ? QStringLiteral(u"SGBM+WLS") : QStringLiteral(u"SGBM"));
     const QString roiSuffix = !lastFrame_.stereo.roiRect.empty()
         ? QStringLiteral(u" | 激光区 %1×%2")
               .arg(lastFrame_.stereo.roiRect.width)
               .arg(lastFrame_.stereo.roiRect.height)
         : (cfg_.matcher.autoLaserRoi ? QStringLiteral(u" | 未检出绿激光") : QString());
-    showStatus(QStringLiteral(u"完成：%1（%2 秒 | 视差 [%3, %4)%5）")
+    showStatus(QStringLiteral(u"完成：%1（%2 | %3 秒 | 视差 [%4, %5)%6）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
+        .arg(algoTag)
         .arg(lastFrame_.elapsedSec, 0, 'f', 2)
         .arg(lastFrame_.stereo.usedMinDisp)
         .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp)

@@ -9,8 +9,15 @@
 #include <string>
 #include <vector>
 
+// 立体匹配算法后端
+enum class StereoAlgorithm {
+    SGBM = 0,       // OpenCV StereoSGBM（默认，支持可选 WLS 滤波）
+    PatchMatch = 1  // 通用倾斜平面立体匹配（PatchMatch Stereo，自适应斜面/曲面与物体边界）
+};
+
 // 立体匹配算法参数（后续扩展新算法可在此追加参数字段）
 struct MatcherParams {
+    StereoAlgorithm algorithm = StereoAlgorithm::SGBM; // 立体匹配算法选择
     bool autoNumDisp = true;    // 是否自动估计视差搜索起点与宽度（同时适配平行与会聚双目）
     int numDisp      = 256;     // 手动视差搜索范围（必须是 16 的正整数倍）
     int blockSize    = 5;       // 匹配窗口边长（必须是 >= 3 的奇数）

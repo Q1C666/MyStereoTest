@@ -14,6 +14,9 @@
     <ClInclude Include="AppConfig.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="PatchMatchMatcher.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="StereoCalibrator.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -29,6 +32,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="AppConfig.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="PatchMatchMatcher.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="StereoCalibrator.cpp">

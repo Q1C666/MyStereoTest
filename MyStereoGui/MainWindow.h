@@ -78,6 +78,7 @@ private:
     QPushButton* openPairBtn_ = nullptr;
     QLabel* sourceBadge_      = nullptr;
     QLabel* pairThumbLabel_   = nullptr;
+    QComboBox* algoCombo_     = nullptr;
     QCheckBox* wlsCheck_      = nullptr;
     QCheckBox* laserRoiCheck_ = nullptr;
     QLabel* calibStatusBadge_ = nullptr;

@@ -21,6 +21,7 @@ struct StereoResult {
     double medianDepthM = 0.0;  // 有效深度中位数（米）
     int usedMinDisp = 0;        // 实际使用的最小视差起点（会聚双目自动估计）
     int usedNumDisp = 0;        // 实际使用的视差搜索宽度
+    StereoAlgorithm usedAlgorithm = StereoAlgorithm::SGBM; // 本次实际使用的匹配算法
     bool usedWls = false;       // 本次是否启用了 WLS 滤波
     cv::Rect roiRect;           // 命中自动激光区时为裁切矩形，否则为空（全图）
 };
@@ -56,7 +57,9 @@ private:
                                         int manualNumDisp,
                                         int& outMinDisp,
                                         int& outNumDisp,
-                                        const cv::Mat& roiMask = cv::Mat());
+                                        const cv::Mat& roiMask = cv::Mat(),
+                                        cv::Mat* outCoarseDisp = nullptr,
+                                        float* outCoarseInvalid = nullptr);
 
     bool initialized_ = false;
     MatcherParams cachedParams_;

@@ -3,17 +3,21 @@
 // =====================================================================
 
 #include "AppConfig.h"
+#include "PatchMatchMatcher.h"
 #include "StereoPipeline.h"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
+#include <opencv2/imgproc.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -141,6 +145,124 @@ bool runSelfChecks(std::string& errOut) {
             return false;
         }
     }
+
+    // 7. 验证 PatchMatch 斜平面恢复精度（右图透视压缩至 0.55x 的大坡度斜面）
+    {
+        const int W = 200, H = 120;
+        cv::Mat texR(H, W, CV_8UC3);
+        cv::RNG rng(42);
+        rng.fill(texR, cv::RNG::UNIFORM, 30, 230);
+        cv::GaussianBlur(texR, texR, cv::Size(3, 3), 0.9);
+
+        const float aGt = 0.45f, bGt = 0.12f, dCenter = 18.0f;
+        cv::Mat mapX(H, W, CV_32FC1), mapY(H, W, CV_32FC1);
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
+                const float d = dCenter + aGt * static_cast<float>(c - W / 2)
+                                        + bGt * static_cast<float>(r - H / 2);
+                mapX.at<float>(r, c) = static_cast<float>(c) - d;
+                mapY.at<float>(r, c) = static_cast<float>(r);
+            }
+        }
+        cv::Mat imgL;
+        cv::remap(texR, imgL, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REFLECT);
+
+        cv::Mat grayL, grayR, dispOut, validOut;
+        cv::cvtColor(imgL, grayL, cv::COLOR_BGR2GRAY);
+        cv::cvtColor(texR, grayR, cv::COLOR_BGR2GRAY);
+        PatchMatchMatcher::compute(imgL, texR, grayL, grayR, -32, 112, dispOut, validOut);
+
+        std::vector<float> errs;
+        int totalIn = 0;
+        for (int r = 20; r < H - 20; ++r) {
+            for (int c = 60; c < W - 30; ++c) {
+                ++totalIn;
+                if (validOut.at<uchar>(r, c) != 0) {
+                    const float gt = dCenter + aGt * static_cast<float>(c - W / 2)
+                                             + bGt * static_cast<float>(r - H / 2);
+                    errs.push_back(std::abs(dispOut.at<float>(r, c) - gt));
+                }
+            }
+        }
+        if (errs.size() < static_cast<size_t>(totalIn * 0.85)) {
+            errOut = "自检失败：PatchMatch 大坡度斜面有效率过低";
+            return false;
+        }
+        std::nth_element(errs.begin(), errs.begin() + errs.size() / 2, errs.end());
+        if (errs[errs.size() / 2] > 0.4f) {
+            errOut = "自检失败：PatchMatch 大坡度斜面亚像素恢复误差过大";
+            return false;
+        }
+    }
+
+    // 8. 验证 PatchMatch 前景阶跃物体保边与单目遮挡带剔除
+    {
+        const int W = 220, H = 120;
+        const int dBg = 8, dFg = 26;
+        const int fgX0 = 96, fgX1 = 160, fgY0 = 26, fgY1 = 94;
+        cv::RNG rng(123);
+        cv::Mat bgTex(H, W, CV_8UC3), fgTex(H, W, CV_8UC3);
+        rng.fill(bgTex, cv::RNG::UNIFORM, cv::Scalar(130, 110, 80), cv::Scalar(220, 200, 160));
+        rng.fill(fgTex, cv::RNG::UNIFORM, cv::Scalar(40, 100, 170), cv::Scalar(110, 190, 250));
+        cv::GaussianBlur(bgTex, bgTex, cv::Size(3, 3), 0.8);
+        cv::GaussianBlur(fgTex, fgTex, cv::Size(3, 3), 0.8);
+
+        cv::Mat imgR = bgTex.clone();
+        fgTex(cv::Rect(fgX0 - dFg, fgY0, fgX1 - fgX0, fgY1 - fgY0))
+            .copyTo(imgR(cv::Rect(fgX0 - dFg, fgY0, fgX1 - fgX0, fgY1 - fgY0)));
+
+        cv::Mat imgL(H, W, CV_8UC3);
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
+                const bool inFg = (r >= fgY0 && r < fgY1 && c >= fgX0 && c < fgX1);
+                if (inFg) {
+                    imgL.at<cv::Vec3b>(r, c) = fgTex.at<cv::Vec3b>(r, c - dFg);
+                } else {
+                    const int cx = std::clamp(c - dBg, 0, W - 1);
+                    imgL.at<cv::Vec3b>(r, c) = bgTex.at<cv::Vec3b>(r, cx);
+                }
+            }
+        }
+
+        cv::Mat grayL, grayR, dispOut, validOut;
+        cv::cvtColor(imgL, grayL, cv::COLOR_BGR2GRAY);
+        cv::cvtColor(imgR, grayR, cv::COLOR_BGR2GRAY);
+        PatchMatchMatcher::compute(imgL, imgR, grayL, grayR, 0, 48, dispOut, validOut);
+
+        auto checkRegion = [&](int x0, int x1, int y0, int y1, float expectedD) -> bool {
+            std::vector<float> errs;
+            int tot = 0;
+            for (int r = y0; r < y1; ++r) {
+                for (int c = x0; c < x1; ++c) {
+                    ++tot;
+                    if (validOut.at<uchar>(r, c) != 0) {
+                        errs.push_back(std::abs(dispOut.at<float>(r, c) - expectedD));
+                    }
+                }
+            }
+            if (errs.size() < static_cast<size_t>(tot * 0.85)) return false;
+            std::nth_element(errs.begin(), errs.begin() + errs.size() / 2, errs.end());
+            return errs[errs.size() / 2] <= 0.4f;
+        };
+
+        if (!checkRegion(fgX0 + 8, fgX1 - 8, fgY0 + 8, fgY1 - 8, static_cast<float>(dFg)) ||
+            !checkRegion(24, fgX0 - 28, 20, H - 20, static_cast<float>(dBg))) {
+            errOut = "自检失败：PatchMatch 阶跃前景或背景深度恢复异常";
+            return false;
+        }
+        // 左图 [fgX0 - (dFg - dBg), fgX0) 在右图被前景遮挡，验证 LR-Check 正确将其大部分置空
+        int occValid = 0, occTotal = 0;
+        for (int r = fgY0 + 10; r < fgY1 - 10; ++r) {
+            for (int c = fgX0 - (dFg - dBg) + 2; c < fgX0 - 2; ++c) {
+                ++occTotal;
+                if (validOut.at<uchar>(r, c) != 0) ++occValid;
+            }
+        }
+        if (occValid > occTotal / 4) {
+            errOut = "自检失败：PatchMatch 未有效剔除前景阶跃单目遮挡带";
+            return false;
+        }
+    }
     return true;
 }
 
@@ -148,6 +270,8 @@ bool runSelfChecks(std::string& errOut) {
 
 int main(int argc, char** argv) {
     bool useDataDataset = false;
+    bool hasAlgoFlag = false;
+    StereoAlgorithm algoFlagValue = StereoAlgorithm::SGBM;
     bool hasWlsFlag = false;
     bool wlsFlagValue = false;
     bool hasLaserRoiFlag = false;
@@ -160,7 +284,13 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--wls") {
+        if (arg == "--patchmatch") {
+            hasAlgoFlag = true;
+            algoFlagValue = StereoAlgorithm::PatchMatch;
+        } else if (arg == "--sgbm") {
+            hasAlgoFlag = true;
+            algoFlagValue = StereoAlgorithm::SGBM;
+        } else if (arg == "--wls") {
             hasWlsFlag = true;
             wlsFlagValue = true;
         } else if (arg == "--no-wls") {
@@ -194,6 +324,9 @@ int main(int argc, char** argv) {
         cfg.datasetDir = "data";
     } else {
         cfg.datasetDir = "demo_data";
+    }
+    if (hasAlgoFlag) {
+        cfg.matcher.algorithm = algoFlagValue;
     }
     if (hasWlsFlag) {
         cfg.matcher.useWlsFilter = wlsFlagValue;
@@ -231,6 +364,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    const char* modeLabel = (frame.stereo.usedAlgorithm == StereoAlgorithm::PatchMatch)
+        ? "PatchMatch Stereo"
+        : (frame.stereo.usedWls ? "SGBM + WLS 滤波" : "SGBM");
     std::cout << std::fixed << std::setprecision(2)
               << "========== 双目视觉命令行回归 ==========\n"
               << "  OpenCV   : " << cv::getVersionString() << "\n"
@@ -240,7 +376,7 @@ int main(int argc, char** argv) {
               << " | 基线 B=" << (frame.calib.baselineM * 100.0) << " cm"
               << " | 双目 RMS=" << std::setprecision(3) << frame.calib.stereoRms << " px\n"
               << std::setprecision(2)
-              << "  匹配模式 : " << (frame.stereo.usedWls ? "SGBM + WLS 滤波" : "SGBM")
+              << "  匹配模式 : " << modeLabel
               << " | 宽=" << frame.procSize.width << "x" << frame.procSize.height
               << " | 视差=[" << frame.stereo.usedMinDisp << ", "
               << (frame.stereo.usedMinDisp + frame.stereo.usedNumDisp) << ")"

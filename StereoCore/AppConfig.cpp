@@ -101,6 +101,11 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readIfPresent(storage, "procWidth", procWidth);
         procWidth = std::max(192, procWidth);
 
+        int algoVal = static_cast<int>(matcher.algorithm);
+        readIfPresent(storage, "stereoAlgorithm", algoVal);
+        matcher.algorithm = (algoVal == static_cast<int>(StereoAlgorithm::PatchMatch))
+            ? StereoAlgorithm::PatchMatch
+            : StereoAlgorithm::SGBM;
         readBoolIfPresent(storage, "autoNumDisp", matcher.autoNumDisp);
         readIfPresent(storage, "numDisp", matcher.numDisp);
         readIfPresent(storage, "blockSize", matcher.blockSize);
@@ -152,6 +157,7 @@ bool AppConfig::saveToFile(const std::string& path) const {
         storage << "boardHeight"       << boardSize.height;
         storage << "squareSizeM"       << squareSizeM;
         storage << "procWidth"         << std::max(192, procWidth);
+        storage << "stereoAlgorithm"   << static_cast<int>(safeMatcher.algorithm);
         storage << "autoNumDisp"       << (safeMatcher.autoNumDisp ? 1 : 0);
         storage << "numDisp"           << safeMatcher.numDisp;
         storage << "blockSize"         << safeMatcher.blockSize;
