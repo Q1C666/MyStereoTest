@@ -9,6 +9,7 @@
 ```text
 MyStereoTest/
 ├── MyStereoTest.slnx              # Visual Studio 解决方案入口（F5 启动 MyStereoGui）
+├── package_release.ps1            # 一键打包绿色免安装分享版（输出至 dist/，含 windeployqt 与数据）
 ├── ARCHITECTURE.md                # 本说明书
 ├── config.yml                     # 运行时配置（可选；缺失时自动使用代码默认值）
 ├── data/                          # 实拍双目图片（相机预览窗直接写入）
@@ -63,7 +64,7 @@ StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
 ```
 
 - **Qt 界面**：标定与匹配严格分离——点击「双目标定」显式生成当前数据源的默认标定（`out/calib_data.yml` 或 `out/calib_demo.yml`），点击「运行双目匹配」只复用已加载的默认标定；点击「导出到 out/」时才写入 PNG 与 `cloud.ply`。
-- **命令行工具**：默认面向 `demo_data/` 跑完 8 项自检与 `testPairIndex` 回归，支持 `--dataset data|demo`、`--sgbm`、`--patchmatch`、`--hybrid`、`--wls`、`--no-wls`、`--laser-roi`、`--no-laser-roi`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
+- **命令行工具**：默认面向 `demo_data/` 跑完 11 项自检与 `testPairIndex` 回归，支持 `--dataset data|demo`、`--sgbm`、`--patchmatch`、`--hybrid`、`--wls`、`--no-wls`、`--laser-roi`、`--no-laser-roi`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
 
 ---
 

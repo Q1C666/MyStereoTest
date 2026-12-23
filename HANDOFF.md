@@ -24,7 +24,7 @@
 
 ---
 
-## 2. 已合并至 `main` 的最新成果（`Release | x64` 0 错误 0 警告，8 项自检 PASS）
+## 2. 已合并至 `main` 的最新成果（`Release | x64` 0 错误 0 警告，11 项自检 PASS）
 
 ### A. 通用倾斜平面 PatchMatch Stereo 与混合模式（`StereoCore` + `MyStereoGui`）
 1. **新增 [PatchMatchMatcher.{h,cpp}](StereoCore/PatchMatchMatcher.cpp)**（纯 C++20 + OpenCV `cv::parallel_for_` 多核并行，零额外依赖）：
@@ -39,11 +39,12 @@
    - 改为按 1/4 粗搜有效分布 `[dLow, dHigh]` 真实非对称区间居中定窗（替代原中位数对称倍增），解决小前景物体（如耳机盒 `pair 1`）搜索框被拉宽至正视差空气区的问题。
 4. **激光有效区自适应高分补偿（[StereoPipeline.cpp](StereoCore/StereoPipeline.cpp)）**：
    - 开启「仅激光区」且有效激光区宽度 `< 0.42 * procWidth` 时，自动利用 2000 万像素原图温和提升缩放宽度（封顶 `1760 px`），将 60° 黑边挤压下的激光区从 `~476×496` 提升至 `~596×621`（面积 +58%），激光细线与点云细腻度明显跃升；黑边少或无激光场景自动不触发。
-5. **桌面界面与自检完善**：
+5. **桌面界面、审查修复与免 MVS 绿色打包**：
    - [MainWindow.cpp](MyStereoGui/MainWindow.cpp) 左侧栏新增「匹配算法」下拉切换（非 SGBM 模式自动置灰 WLS 勾选框），修复侧边栏展开底部状态条时分割线挤压缩略图以及「运行结果」卡片样式级联导致子 `QLabel` 套娃边框的问题；
-   - [main.cpp](MyStereoTest/main.cpp) 新增 `--sgbm` / `--patchmatch` / `--hybrid` 开关，并扩展至 **8 项自检**（新增大坡度斜平面恢复精度与前景阶跃遮挡带剔除合成自检）。
+   - 已落地代码审查 1–10 项修复（commit `afcd01a`：`computeDepthStats` 16~20 点越界、粗搜未归一化黑边过滤、窄激光带混合种子、悬停无效坐标偏移、`savePly` 空点保护、删图对错位保护、运行中锁定控件、PatchMatch 49 点源图栈缓存提速、相机弹窗重新打开刷新图对计数、并扩展至 **11 项自检**）；
+   - **免 MVS 离线运行与绿色分享包**：[MyStereoGui.vcxproj](MyStereoGui/MyStereoGui.vcxproj) 接入 `delayimp.lib` + `/DELAYLOAD:MvCameraControl.dll`，配合 `isMvCameraRuntimeAvailable()` 实现未安装海康 MVS 的电脑也能直接双击离线测距与看 3D 点云（仅点「双目相机」时弹友好提示，后续装上 MVS 可直接连实体相机）；新增 [package_release.ps1](package_release.ps1) 一键生成 `dist/MyStereoGui/` 与 `dist/MyStereoGui.zip`（自动跑 `windeployqt` 并打包配置、实拍与示例数据、标定档案及 `使用说明.txt`，`/dist/` 已加入 `.gitignore`）。
 
-### 最新回归基准（`Release | x64` 0 错误 0 警告，8 项自检 PASS）
+### 最新回归基准（`Release | x64` 0 错误 0 警告，11 项自检 PASS）
 | 测试样本 | SGBM（标准） | 混合（SGBM + PatchMatch） | 说明 |
 | :--- | :--- | :--- | :--- |
 | **`demo_data` pair 0** | **`76.6%`** (`3.01 m`, `1.41 s`) | `70.4%` (`3.00 m`, `7.37 s`) | 平行自然光 100% 零回归 |
@@ -60,7 +61,6 @@
   1. **硬件调整（首选）**：将支架夹角从 `60.4°` 调小至 **`28°~35°`** 并用哑光棋盘格重标定；把规则网格换成**非周期 DOE 随机散斑片**。
   2. **软件工程体验完善（按需推进）**：
      - 相机预览窗新增「一键拍照并计算深度」直连流水线；
-     - 配置 `/DELAYLOAD:MvCameraControl.dll` 使无 MVS 环境的电脑也能运行离线测距；
      - 若未来允许引入深度学习，可基于本机 RTX 3060 接入 ONNX 双目模型（如 IGEV / RAFT-Stereo）进一步突破无激光强反光与纯弱纹理上限。
 
 ---
@@ -71,4 +71,5 @@
 3. **无激光自然光下勿往 PatchMatch 代价里塞未归一化 raw RGB 绝对差**：左右相机曝光/白平衡差异会同时拉低精度并使耗时翻倍。
 4. **Qt `QFrame` 卡片样式用 `.QFrame` 选择器**：因 `QLabel` 继承自 `QFrame`，直接写 `QFrame { border: ... }` 会级联给内部每个 `QLabel` 套上多余边框。
 5. **相机帧率带宽红线**：两台 2000 万像素 GigE 相机共用单千兆网口时单帧 ~20 MB，`2.0 fps`（~80 MB/s）最稳，超过 ~2.5 fps 会触发丢包/丢帧并压缩最大曝光时间。
-6. **既有硬性约束**：`StereoCore` 零 Qt / 零 `<windows.h>` / 零相机 SDK；`StereoSGBM` 保持 `numDisparities < cols`；`Q_OBJECT` 头文件登记 `<QtMoc>`；链接遇 `LNK1104` 先请用户正常关闭运行中的 `MyStereoGui.exe`。
+6. **PowerShell 5.1 打包脚本编码**：带中文的 `.ps1` 脚本（如 `package_release.ps1`）须保存为 **UTF-8 with BOM**，运行时用 `powershell -ExecutionPolicy Bypass -File .\package_release.ps1`；同时 `dist/` 为打包输出目录（不入库）。
+7. **既有硬性约束**：`StereoCore` 零 Qt / 零 `<windows.h>` / 零相机 SDK；`StereoSGBM` 保持 `numDisparities < cols`；`Q_OBJECT` 头文件登记 `<QtMoc>`；链接遇 `LNK1104` 先请用户正常关闭运行中的 `MyStereoGui.exe`。

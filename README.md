@@ -70,6 +70,9 @@
 
 # 运行混合模式（SGBM + PatchMatch）实拍测试（--no-export 可跳过写盘）
 .\x64\Release\MyStereoTest.exe --dataset data --pair 1 --hybrid --no-export
+
+# 一键打包绿色免安装分享版（输出至 dist/MyStereoGui/ 与 dist/MyStereoGui.zip，支持无 MVS 电脑离线启动）
+powershell -ExecutionPolicy Bypass -File .\package_release.ps1 -Build
 ```
 
 ### Git 分支管理约定
@@ -121,12 +124,12 @@ MyStereoTest/
 - [x] 点云质量优化与内置 3D 预览：完成 WLS 置信度过滤、边缘深度跳变飞点剔除、自动最大深度与内置 OpenGL 3D 点云标签页。
 - [x] 界面交互测距：完成深度图 5 倍像素放大镜、悬停 `(X, Y, Z)` 3D 坐标读取、两点连线测距与实时预览距离。
 - [x] 主动光 ROI 与倾斜平面立体匹配：完成绿色激光区自动裁切与高分补偿、局部对比度归一化、通用两层 PatchMatch Stereo、SGBM+PatchMatch 混合模式与非对称紧致视差定窗。
+- [x] 离线环境兼容打包：配置 `/DELAYLOAD:MvCameraControl.dll` 延迟加载与无 MVS 运行时提示，配套 `package_release.ps1` 一键生成含 Qt/OpenCV 运行库与数据的绿色分享包。
 
 ### 近期计划
 - [ ] **支架夹角调优与随机散斑升级**：将支架总夹角调至 `28°~35°` 并用哑光棋盘格重标定，同时将规则网格激光换为非周期 DOE 随机散斑片。
 - [ ] **预览与测距直连**：在预览窗口增加“一键拍照并计算深度”，将当前左右原图直接送入 `StereoPipeline::processPair()` 出深度图与点云。
 - [ ] **按需扩展相机高级控制**：视实际现场需求补充 `.mfs` / `UserSet` 参数导入、2×2 Binning 切换、软/硬件触发同步模式。
-- [ ] **离线环境兼容打包**：配置 `/DELAYLOAD:MvCameraControl.dll` 延迟加载，使未安装 MVS 的电脑也能正常打开软件运行离线图片测距。
 
 ### 中期计划
 - [ ] **弱纹理与反光改善**：按需优化传统匹配预处理（如局部对比度增强）或配合散斑纹理投射补光；深度学习立体匹配模型（如 ONNX Runtime）作为远期备选。
