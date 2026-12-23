@@ -252,6 +252,7 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
                                             int& outMinDisp,
                                             int& outNumDisp,
                                             const cv::Mat& roiMask,
+                                            const cv::Mat& validBorderMask,
                                             cv::Mat* outCoarseDisp,
                                             float* outCoarseInvalid) {
     if (outCoarseDisp) {
@@ -264,11 +265,14 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
 
     // 缩小到 1/4（约 350 px 宽）做宽视差粗搜，耗时约 10~25 ms，同时兼容平行近/远景与任意会聚夹角
     constexpr double kCoarseScale = 0.25;
-    cv::Mat cL, cR, cMask;
+    cv::Mat cL, cR, cRoiMask, cBorderMask;
     cv::resize(grayL, cL, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
     cv::resize(grayR, cR, cv::Size(), kCoarseScale, kCoarseScale, cv::INTER_AREA);
     if (!roiMask.empty()) {
-        cv::resize(roiMask, cMask, cL.size(), 0.0, 0.0, cv::INTER_NEAREST);
+        cv::resize(roiMask, cRoiMask, cL.size(), 0.0, 0.0, cv::INTER_NEAREST);
+    }
+    if (!validBorderMask.empty()) {
+        cv::resize(validBorderMask, cBorderMask, cL.size(), 0.0, 0.0, cv::INTER_NEAREST);
     }
 
     if (cL.cols < 48 || cL.rows < 16) {
@@ -299,16 +303,16 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
     const double q32 = Qscaled.at<double>(3, 2);  // 1 / B
     const double q33 = Qscaled.at<double>(3, 3);  // (cx2 - cx1)_scaled / B
 
-    auto collectDisps = [&](bool useMask) {
+    auto collectDisps = [&](bool useRoiMask) {
         std::vector<float> disps;
         disps.reserve(cL.total() / 2);
         for (int r = 0; r < cL.rows; ++r) {
-            const uchar* pl = cL.ptr<uchar>(r);
-            const uchar* pm = (useMask && !cMask.empty()) ? cMask.ptr<uchar>(r) : nullptr;
+            const uchar* pBorder = !cBorderMask.empty() ? cBorderMask.ptr<uchar>(r) : nullptr;
+            const uchar* pRoi = (useRoiMask && !cRoiMask.empty()) ? cRoiMask.ptr<uchar>(r) : nullptr;
             const int16_t* pd = disp16.ptr<int16_t>(r);
             for (int c = 0; c < cL.cols; ++c) {
-                if (pm && pm[c] == 0) continue;
-                if (isConvergent && pl[c] <= 4) continue;
+                if (pBorder && pBorder[c] == 0) continue;
+                if (pRoi && pRoi[c] == 0) continue;
                 const float dCoarse = static_cast<float>(pd[c]) / 16.0f;
                 if (dCoarse <= static_cast<float>(cMin) + 1.0f) continue;
 
@@ -324,8 +328,8 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
         return disps;
     };
 
-    std::vector<float> validDisps = collectDisps(!cMask.empty());
-    if (validDisps.size() < 64 && !cMask.empty()) {
+    std::vector<float> validDisps = collectDisps(!cRoiMask.empty());
+    if (validDisps.size() < 64 && !cRoiMask.empty()) {
         validDisps = collectDisps(false);
     }
 
@@ -409,17 +413,20 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
         const int y1 = std::min(smallL.rows, laserRect.y + laserRect.height + 16);
         rowBand = cv::Rect(0, y0, smallL.cols, y1 - y0);
     }
-    // 局部对比度归一化仅作用于行带以节省耗时；会聚黑边掩码仍保留原始灰度 rawGrayL
-    const cv::Mat bandGrayL  = normalizeLocalContrast(rawGrayL(rowBand));
+    // 局部对比度归一化仅作用于行带以节省耗时；会聚黑边掩码始终基于未归一化的 rawGrayL
+    const cv::Mat rawBandL   = rawGrayL(rowBand);
+    const cv::Mat bandGrayL  = normalizeLocalContrast(rawBandL);
     const cv::Mat bandGrayR  = normalizeLocalContrast(rawGrayR(rowBand));
     const cv::Mat bandSmallL = smallL(rowBand);
+    const cv::Mat bandLaserMask  = useLaserRoi ? laserMask(rowBand) : cv::Mat();
+    const cv::Mat bandBorderMask = calib.isConvergent ? cv::Mat(rawBandL > 4) : cv::Mat();
     cv::Mat bandMask;
-    if (useLaserRoi) {
-        bandMask = calib.isConvergent
-            ? (laserMask(rowBand) & (rawGrayL(rowBand) > 4))
-            : laserMask(rowBand);
-    } else if (calib.isConvergent) {
-        bandMask = (rawGrayL(rowBand) > 4);
+    if (!bandLaserMask.empty() && !bandBorderMask.empty()) {
+        bandMask = bandLaserMask & bandBorderMask;
+    } else if (!bandLaserMask.empty()) {
+        bandMask = bandLaserMask;
+    } else {
+        bandMask = bandBorderMask;
     }
 
     const bool usePatchMatch = (safeParams.algorithm == StereoAlgorithm::PatchMatch);
@@ -432,7 +439,8 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
     if (calib.isConvergent || safeParams.autoNumDisp) {
         estimateDisparityWindow(
             bandGrayL, bandGrayR, Qscaled, calib.isConvergent,
-            safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp, bandMask,
+            safeParams.autoNumDisp, safeParams.numDisp, minDisp, numDisp,
+            bandLaserMask, bandBorderMask,
             usePatchMatch ? &coarseDisp : nullptr,
             usePatchMatch ? &coarseInvalid : nullptr);
     }

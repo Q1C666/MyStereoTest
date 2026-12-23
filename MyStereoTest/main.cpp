@@ -263,6 +263,137 @@ bool runSelfChecks(std::string& errOut) {
             return false;
         }
     }
+
+    // 9. 验证 computeDepthStats 在 16~20 个有效像素临界点安全计算不越界
+    {
+        StereoVisualizer vis;
+        for (int nValid : {16, 20}) {
+            cv::Mat depth = cv::Mat::zeros(1, 24, CV_32FC1);
+            for (int c = 0; c < nValid; ++c) {
+                depth.at<float>(0, c) = 0.20f + 0.05f * static_cast<float>(c);
+            }
+            const DepthStats st = vis.computeDepthStats(depth);
+            if (!st.valid || !(st.p05M > 0.0f && st.p95M >= st.p05M && st.autoMaxCloudM >= 0.10f)) {
+                errOut = "自检失败：computeDepthStats 在 16~20 有效像素边界返回异常";
+                return false;
+            }
+        }
+    }
+
+    // 10. 验证窄带（rows < 120）混合模式 denseFullSeed + roiMaskL 精修与补洞
+    {
+        const int W = 200, H = 96;
+        cv::Mat texR(H, W, CV_8UC3);
+        cv::RNG rng(321);
+        rng.fill(texR, cv::RNG::UNIFORM, 35, 225);
+        cv::GaussianBlur(texR, texR, cv::Size(3, 3), 0.9);
+
+        const float aGt = 0.35f, bGt = 0.08f, dCenter = 18.0f;
+        cv::Mat mapX(H, W, CV_32FC1), mapY(H, W, CV_32FC1);
+        cv::Mat seedDisp(H, W, CV_32FC1, cv::Scalar(-1.0f));
+        for (int r = 0; r < H; ++r) {
+            for (int c = 0; c < W; ++c) {
+                const float d = dCenter + aGt * static_cast<float>(c - W / 2)
+                                        + bGt * static_cast<float>(r - H / 2);
+                mapX.at<float>(r, c) = static_cast<float>(c) - d;
+                mapY.at<float>(r, c) = static_cast<float>(r);
+                // 中心留出 12x12 空洞模拟 SGBM 漏检，验证 PatchMatch 既保留种子又能补洞
+                const bool inHole = (r >= 42 && r < 54 && c >= 94 && c < 106);
+                if (!inHole && d > 0.5f) {
+                    seedDisp.at<float>(r, c) = std::round(d);
+                }
+            }
+        }
+        cv::Mat imgL;
+        cv::remap(texR, imgL, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REFLECT);
+
+        cv::Mat roiMask = cv::Mat::zeros(H, W, CV_8UC1);
+        roiMask(cv::Rect(44, 14, 120, 68)).setTo(255);
+
+        cv::Mat grayL, grayR, dispOut, validOut;
+        cv::cvtColor(imgL, grayL, cv::COLOR_BGR2GRAY);
+        cv::cvtColor(texR, grayR, cv::COLOR_BGR2GRAY);
+        PatchMatchMatcher::compute(
+            imgL, texR, grayL, grayR, 0, 64, dispOut, validOut,
+            seedDisp, 0.5f, roiMask, false, true);
+
+        std::vector<float> errs;
+        int totalIn = 0;
+        for (int r = 22; r < 74; ++r) {
+            for (int c = 56; c < 152; ++c) {
+                ++totalIn;
+                if (validOut.at<uchar>(r, c) != 0) {
+                    const float gt = dCenter + aGt * static_cast<float>(c - W / 2)
+                                             + bGt * static_cast<float>(r - H / 2);
+                    errs.push_back(std::abs(dispOut.at<float>(r, c) - gt));
+                }
+            }
+        }
+        if (errs.size() < static_cast<size_t>(totalIn * 0.90)) {
+            errOut = "自检失败：窄带混合模式有效率过低";
+            return false;
+        }
+        std::nth_element(errs.begin(), errs.begin() + errs.size() / 2, errs.end());
+        if (errs[errs.size() / 2] > 0.4f) {
+            errOut = "自检失败：窄带混合模式亚像素恢复误差过大";
+            return false;
+        }
+    }
+
+    // 11. 验证会聚双目自动负视差定窗（含大黑边过滤及激光 ROI 粗搜不足时的安全回退）
+    {
+        const int W = 400, H = 160;
+        const int dTrue = -28;
+        const double f = 400.0, B = 0.10, cx1 = 160.0, cx2 = 360.0, cy = 80.0;
+        const double expectedZ = f * B / (static_cast<double>(dTrue) + (cx2 - cx1));
+
+        StereoCalibData convCalib;
+        convCalib.isConvergent = true;
+        convCalib.Q = cv::Mat(cv::Matx44d(
+            1.0, 0.0, 0.0, -cx1,
+            0.0, 1.0, 0.0, -cy,
+            0.0, 0.0, 0.0, f,
+            0.0, 0.0, 1.0 / B, (cx2 - cx1) / B));
+
+        cv::Mat tex(H, W, CV_8UC3);
+        cv::RNG rng(77);
+        rng.fill(tex, cv::RNG::UNIFORM, 50, 210);
+        cv::GaussianBlur(tex, tex, cv::Size(3, 3), 0.8);
+
+        cv::Mat imgL = cv::Mat::zeros(H, W, CV_8UC3);
+        cv::Mat imgR = cv::Mat::zeros(H, W, CV_8UC3);
+        // 左右保留 80 px 纯黑校正边界，中间纹理区按 uR = uL - dTrue = uL + 28 严格对应
+        tex(cv::Rect(108, 12, 240, 136)).copyTo(imgR(cv::Rect(108, 12, 240, 136)));
+        for (int r = 12; r < 148; ++r) {
+            for (int c = 80; c < 310; ++c) {
+                imgL.at<cv::Vec3b>(r, c) = imgR.at<cv::Vec3b>(r, c - dTrue);
+            }
+        }
+
+        MatcherParams p;
+        p.algorithm = StereoAlgorithm::SGBM;
+        p.autoNumDisp = true;
+        p.useWlsFilter = false;
+        p.autoLaserRoi = false;
+        StereoMatcher matcher;
+        const StereoResult res = matcher.compute(imgL, imgR, convCalib, 1.0, p);
+        if (!(res.usedMinDisp <= dTrue && dTrue < res.usedMinDisp + res.usedNumDisp) ||
+            res.validRatioPct < 50.0 || std::abs(res.medianDepthM - expectedZ) > 0.02) {
+            errOut = "自检失败：会聚双目自动负视差定窗或深度还原异常";
+            return false;
+        }
+
+        // 在左图叠加一块无纹理纯绿块触发激光 ROI 粗搜不足回退，确认回退仍能排除黑边并锁定负视差窗
+        cv::Mat imgLFallback = imgL.clone();
+        imgLFallback(cv::Rect(170, 55, 44, 44)).setTo(cv::Scalar(20, 210, 20));
+        p.autoLaserRoi = true;
+        const StereoResult resFb = matcher.compute(imgLFallback, imgR, convCalib, 1.0, p);
+        if (resFb.roiRect.empty() ||
+            !(resFb.usedMinDisp <= dTrue && dTrue < resFb.usedMinDisp + resFb.usedNumDisp)) {
+            errOut = "自检失败：会聚双目激光 ROI 回退定窗未能锁定有效负视差区间";
+            return false;
+        }
+    }
     return true;
 }
 

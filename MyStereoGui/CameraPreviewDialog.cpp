@@ -20,6 +20,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QTimer>
@@ -88,6 +89,11 @@ void CameraPreviewDialog::joinSaveThread() {
     if (saveThread_.joinable()) {
         saveThread_.join();
     }
+}
+
+void CameraPreviewDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    updateCaptureModeUi();
 }
 
 void CameraPreviewDialog::closeEvent(QCloseEvent* event) {

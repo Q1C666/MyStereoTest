@@ -51,6 +51,7 @@ private slots:
 private:
     struct RunResult {
         bool ok = false;
+        bool usedAutoLaserRoi = false;
         QString errorMsg;
         StereoFrameOutput frame;
     };
@@ -66,6 +67,7 @@ private:
     void updateDepthLegend(float nearM, float farM, bool valid);
     void clearMeasurement();
     void updateMeasureBar(const QString& hoverSuffix = QString());
+    void setBusy(bool busy);
     void showStatus(const QString& text);
     void applyResult(const RunResult& res);
     void refreshRectDialog();

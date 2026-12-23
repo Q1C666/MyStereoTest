@@ -58,6 +58,7 @@ private:
                                         int& outMinDisp,
                                         int& outNumDisp,
                                         const cv::Mat& roiMask = cv::Mat(),
+                                        const cv::Mat& validBorderMask = cv::Mat(),
                                         cv::Mat* outCoarseDisp = nullptr,
                                         float* outCoarseInvalid = nullptr);
 

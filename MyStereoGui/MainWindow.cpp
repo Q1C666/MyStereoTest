@@ -592,6 +592,28 @@ void MainWindow::updateCalibStatusUi() {
     }
 }
 
+void MainWindow::setBusy(bool busy) {
+    isRunning_ = busy;
+    datasetCombo_->setEnabled(!busy);
+    pairSpin_->setEnabled(!busy);
+    openPairBtn_->setEnabled(!busy);
+    algoCombo_->setEnabled(!busy);
+    wlsCheck_->setEnabled(!busy && algoCombo_->currentData().toInt() == static_cast<int>(StereoAlgorithm::SGBM));
+    laserRoiCheck_->setEnabled(!busy);
+    calibBtn_->setEnabled(!busy);
+    calibDlgBtn_->setEnabled(!busy);
+    settingsBtn_->setEnabled(!busy);
+    runBtn_->setEnabled(!busy);
+    exportBtn_->setEnabled(!busy && hasValidFrame_);
+    openCloudBtn_->setEnabled(!busy);
+    if (deletePairBtn_) {
+        const int pairCount = static_cast<int>(std::min(
+            listImages(cfg_.testDirLeft()).size(),
+            listImages(cfg_.testDirRight()).size()));
+        deletePairBtn_->setEnabled(!busy && !useCustomPair_ && pairCount > 0);
+    }
+}
+
 void MainWindow::showStatus(const QString& text) {
     if (text.isEmpty()) {
         statusLabel_->hide();
@@ -713,13 +735,7 @@ void MainWindow::onRunClicked() {
 
     joinWorker();
 
-    isRunning_ = true;
-    datasetCombo_->setEnabled(false);
-    algoCombo_->setEnabled(false);
-    deletePairBtn_->setEnabled(false);
-    calibBtn_->setEnabled(false);
-    calibDlgBtn_->setEnabled(false);
-    runBtn_->setEnabled(false);
+    setBusy(true);
     errorBanner_->hide();
     showStatus(QStringLiteral(u"正在计算中，请稍候..."));
 
@@ -730,6 +746,7 @@ void MainWindow::onRunClicked() {
     QPointer<MainWindow> self(this);
     workerThread_ = std::thread([this, self, runCfg, customMode, pathL, pathR]() {
         RunResult res;
+        res.usedAutoLaserRoi = runCfg.matcher.autoLaserRoi;
         std::string errorMsg;
 
         try {
@@ -768,20 +785,8 @@ void MainWindow::onRunClicked() {
 }
 
 void MainWindow::applyResult(const RunResult& res) {
-    isRunning_ = false;
-    datasetCombo_->setEnabled(true);
-    algoCombo_->setEnabled(true);
-    calibBtn_->setEnabled(true);
-    calibDlgBtn_->setEnabled(true);
-    runBtn_->setEnabled(true);
-    if (deletePairBtn_) {
-        const int pairCount = static_cast<int>(std::min(
-            listImages(cfg_.testDirLeft()).size(),
-            listImages(cfg_.testDirRight()).size()));
-        deletePairBtn_->setEnabled(!useCustomPair_ && pairCount > 0);
-    }
-
     if (!res.ok) {
+        setBusy(false);
         showStatus(QStringLiteral(u"运行失败"));
         errorBanner_->setText(res.errorMsg);
         errorBanner_->show();
@@ -791,7 +796,7 @@ void MainWindow::applyResult(const RunResult& res) {
     lastFrame_ = res.frame;
     hasValidFrame_ = true;
     cloudExportedForFrame_ = false;
-    exportBtn_->setEnabled(true);
+    setBusy(false);
     clearMeasurement();
 
     depthView_->setMatBgr(lastFrame_.depthColorBgr);
@@ -836,7 +841,7 @@ void MainWindow::applyResult(const RunResult& res) {
         ? QStringLiteral(u" | 激光区 %1×%2")
               .arg(lastFrame_.stereo.roiRect.width)
               .arg(lastFrame_.stereo.roiRect.height)
-        : (cfg_.matcher.autoLaserRoi ? QStringLiteral(u" | 未检出绿激光") : QString());
+        : (res.usedAutoLaserRoi ? QStringLiteral(u" | 未检出绿激光") : QString());
     showStatus(QStringLiteral(u"完成：%1（%2 | %3 秒 | 视差 [%4, %5)%6）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
         .arg(algoTag)
@@ -894,7 +899,14 @@ void MainWindow::onDeletePairClicked() {
 
     const std::vector<std::string> lefts = listImages(cfg_.testDirLeft());
     const std::vector<std::string> rights = listImages(cfg_.testDirRight());
-    const int pairCount = static_cast<int>(std::min(lefts.size(), rights.size()));
+    if (lefts.size() != rights.size()) {
+        errorBanner_->setText(QStringLiteral(u"左右测试图数量不一致（左 %1 张，右 %2 张），为防止错删已暂停删除，请先核对目录配对")
+            .arg(static_cast<qulonglong>(lefts.size()))
+            .arg(static_cast<qulonglong>(rights.size())));
+        errorBanner_->show();
+        return;
+    }
+    const int pairCount = static_cast<int>(lefts.size());
     if (pairCount <= 0) {
         return;
     }
@@ -916,8 +928,17 @@ void MainWindow::onDeletePairClicked() {
         return;
     }
 
-    const bool okL = QFile::moveToTrash(pathL);
-    const bool okR = QFile::moveToTrash(pathR);
+    QString trashPathL;
+    const bool okL = QFile::moveToTrash(pathL, &trashPathL);
+    bool okR = false;
+    bool restoredL = false;
+    if (okL) {
+        okR = QFile::moveToTrash(pathR);
+        if (!okR && !trashPathL.isEmpty()) {
+            // 若右图移入回收站失败，尽量把左图还原，避免打乱后续图对的左右下标配对
+            restoredL = QFile::rename(trashPathL, pathL);
+        }
+    }
 
     resetFrameState();
     refreshTestPairRange();
@@ -928,10 +949,15 @@ void MainWindow::onDeletePairClicked() {
     if (okL && okR) {
         errorBanner_->hide();
         showStatus(QStringLiteral(u"已移入回收站：%1").arg(nameL));
+    } else if (!okL) {
+        errorBanner_->setText(QStringLiteral(u"左图 %1 移入回收站失败（可能被其他程序占用），未删除右图").arg(nameL));
+        errorBanner_->show();
+    } else if (restoredL) {
+        errorBanner_->setText(QStringLiteral(u"右图 %1 移入回收站失败（可能被其他程序占用），已自动还原左图以保持配对一致").arg(nameR));
+        errorBanner_->show();
     } else {
-        errorBanner_->setText(QStringLiteral(u"删除未完全成功（左图：%1，右图：%2），请检查文件是否被占用")
-            .arg(okL ? QStringLiteral(u"已移入回收站") : QStringLiteral(u"失败"))
-            .arg(okR ? QStringLiteral(u"已移入回收站") : QStringLiteral(u"失败")));
+        errorBanner_->setText(QStringLiteral(u"左图 %1 已移入回收站但右图 %2 删除失败，左右目录配对已错位！请立即从回收站还原左图或手动删除对应右图")
+            .arg(nameL).arg(nameR));
         errorBanner_->show();
     }
 }
@@ -1172,7 +1198,7 @@ void MainWindow::onDepthPixelHovered(int x, int y) {
         }
         updateMeasureBar(hoverText);
     } else {
-        updateMeasureBar(QStringLiteral(u"像素 (%1, %2)  无有效深度").arg(x).arg(y));
+        updateMeasureBar(QStringLiteral(u"像素 (%1, %2)  无有效深度").arg(sx).arg(sy));
     }
 }
 

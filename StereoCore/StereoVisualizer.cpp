@@ -80,9 +80,13 @@ DepthStats StereoVisualizer::computeDepthStats(const cv::Mat& depthMap) const {
     const size_t i98 = zs.size() * 98 / 100;
     std::nth_element(zs.begin(), zs.begin() + i05, zs.end());
     stats.p05M = zs[i05];
-    std::nth_element(zs.begin() + i05 + 1, zs.begin() + i95, zs.end());
+    if (i95 > i05) {
+        std::nth_element(zs.begin() + i05 + 1, zs.begin() + i95, zs.end());
+    }
     stats.p95M = std::max(stats.p05M + 0.02f, zs[i95]);
-    std::nth_element(zs.begin() + i95 + 1, zs.begin() + i98, zs.end());
+    if (i98 > i95) {
+        std::nth_element(zs.begin() + i95 + 1, zs.begin() + i98, zs.end());
+    }
     stats.autoMaxCloudM = std::clamp(zs[i98] * 1.2f, 0.10f, 100.0f);
     stats.valid = true;
     return stats;
@@ -169,6 +173,9 @@ size_t StereoVisualizer::savePly(const std::string& filePath,
                                  float maxEdgeJumpPct) const {
     const std::vector<CloudPoint> pts =
         extractPointCloud(points3D, colorBgr, maxDepthM, stride, maxEdgeJumpPct);
+    if (pts.empty()) {
+        return 0;
+    }
 
     std::ofstream out(filePath, std::ios::binary);
     if (!out.is_open()) {

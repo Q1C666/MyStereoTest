@@ -90,12 +90,153 @@ struct ExpLut {
     }
 };
 
-const ExpLut& getExpLut() {
-    static const ExpLut kLut;
-    return kLut;
+const ExpLut kExpLut;
+
+// 单像素源窗口缓存：在空间传播与多轮微调中复用同一 (r, c) 的 25/49 个 ASW 颜色权重与源图特征
+constexpr int kMaxPatchRows = 8;
+constexpr int kMaxPatchPts  = 64;
+
+struct PatchRow {
+    const uchar* dstGray = nullptr;
+    const float* dstGx   = nullptr;
+    const float* dstGy   = nullptr;
+    float dy = 0.0f;
+    uint16_t start = 0;
+    uint16_t count = 0;
+};
+
+struct PatchPoint {
+    float x   = 0.0f;
+    float dx  = 0.0f;
+    float w   = 0.0f;
+    float sI  = 0.0f;
+    float sGx = 0.0f;
+    float sGy = 0.0f;
+};
+
+struct CachedPatch {
+    std::array<PatchRow, kMaxPatchRows> rows{};
+    std::array<PatchPoint, kMaxPatchPts> pts{};
+    int numRows = 0;
+    float invSumW = 0.0f;
+};
+
+void buildCachedPatch(int r,
+                      int c,
+                      int radius,
+                      int step,
+                      const ViewFeatures& src,
+                      const ViewFeatures& dst,
+                      CachedPatch& out) {
+    const int rows = src.gray.rows;
+    const int cols = src.gray.cols;
+    const auto& lut = kExpLut.table;
+
+    const cv::Vec3b centerCol = src.guideBgr.at<cv::Vec3b>(r, c);
+    const int cb = centerCol[0];
+    const int cg = centerCol[1];
+    const int cr = centerCol[2];
+
+    float sumW = 0.0f;
+    int numRows = 0;
+    int numPts = 0;
+
+    for (int dy = -radius; dy <= radius && numRows < kMaxPatchRows; dy += step) {
+        const int y = r + dy;
+        if (y < 0 || y >= rows) continue;
+
+        const cv::Vec3b* srcBgrRow = src.guideBgr.ptr<cv::Vec3b>(y);
+        const uchar* srcGrayRow    = src.gray.ptr<uchar>(y);
+        const float* srcGxRow      = src.gx.ptr<float>(y);
+        const float* srcGyRow      = src.gy.ptr<float>(y);
+
+        const int rowStart = numPts;
+        for (int dx = -radius; dx <= radius && numPts < kMaxPatchPts; dx += step) {
+            const int x = c + dx;
+            if (x < 0 || x >= cols) continue;
+
+            const cv::Vec3b& sc = srcBgrRow[x];
+            const int l1 = std::abs(static_cast<int>(sc[0]) - cb) +
+                           std::abs(static_cast<int>(sc[1]) - cg) +
+                           std::abs(static_cast<int>(sc[2]) - cr);
+            const float w = lut[l1];
+            sumW += w;
+
+            out.pts[numPts++] = {
+                static_cast<float>(x),
+                static_cast<float>(dx),
+                w,
+                static_cast<float>(srcGrayRow[x]),
+                srcGxRow[x],
+                srcGyRow[x]
+            };
+        }
+
+        if (numPts > rowStart) {
+            out.rows[numRows++] = {
+                dst.gray.ptr<uchar>(y),
+                dst.gx.ptr<float>(y),
+                dst.gy.ptr<float>(y),
+                static_cast<float>(dy),
+                static_cast<uint16_t>(rowStart),
+                static_cast<uint16_t>(numPts - rowStart)
+            };
+        }
+    }
+
+    out.numRows = numRows;
+    out.invSumW = (sumW > 1e-5f) ? (1.0f / sumW) : 0.0f;
 }
 
-// 计算单像素斜平面窗口匹配代价（dirSign = -1 为左图→右图 uR = uL - d；+1 为右图→左图 uL = uR + d）
+inline float evalCachedPlaneCost(const CachedPatch& patch,
+                                 int cols,
+                                 float d0,
+                                 float a,
+                                 float b,
+                                 int dirSign) {
+    if (patch.invSumW == 0.0f) {
+        return kOutCost;
+    }
+
+    const float fDir = static_cast<float>(dirSign);
+    const float maxX = static_cast<float>(cols - 1);
+    float sumC = 0.0f;
+
+    for (int ri = 0; ri < patch.numRows; ++ri) {
+        const PatchRow& row = patch.rows[ri];
+        const uchar* dstGrayRow = row.dstGray;
+        const float* dstGxRow   = row.dstGx;
+        const float* dstGyRow   = row.dstGy;
+        const float dRowBase = d0 + b * row.dy;
+        const int end = static_cast<int>(row.start) + static_cast<int>(row.count);
+
+        for (int pi = row.start; pi < end; ++pi) {
+            const PatchPoint& pt = patch.pts[pi];
+            const float disp = dRowBase + a * pt.dx;
+            const float xOther = pt.x + fDir * disp;
+            if (xOther < 0.0f || xOther >= maxX) {
+                sumC += pt.w * kOutCost;
+                continue;
+            }
+
+            const int x0 = static_cast<int>(xOther);
+            const float fx = xOther - static_cast<float>(x0);
+            const float f0 = 1.0f - fx;
+
+            const float dI  = f0 * static_cast<float>(dstGrayRow[x0]) + fx * static_cast<float>(dstGrayRow[x0 + 1]);
+            const float dGx = f0 * dstGxRow[x0] + fx * dstGxRow[x0 + 1];
+            const float dGy = f0 * dstGyRow[x0] + fx * dstGyRow[x0 + 1];
+
+            const float diffI = std::min(std::abs(pt.sI - dI), kTauInt);
+            const float diffG = std::min(std::abs(pt.sGx - dGx) + std::abs(pt.sGy - dGy), kTauGrad);
+            sumC += pt.w * ((1.0f - kAlphaGrad) * diffI + kAlphaGrad * kGradGain * diffG);
+        }
+    }
+
+    return sumC * patch.invSumW;
+}
+
+// 计算单像素斜平面窗口匹配代价（供单次评估路径如视角传播使用；dirSign = -1 左→右，+1 右→左）
 float evalPlaneCost(int r,
                     int c,
                     float d0,
@@ -108,7 +249,7 @@ float evalPlaneCost(int r,
                     const ViewFeatures& dst) {
     const int rows = src.gray.rows;
     const int cols = src.gray.cols;
-    const auto& lut = getExpLut().table;
+    const auto& lut = kExpLut.table;
 
     const cv::Vec3b centerCol = src.guideBgr.at<cv::Vec3b>(r, c);
     const int cb = centerCol[0];
@@ -296,11 +437,14 @@ void runLevel(const ViewFeatures& featL,
                     uint32_t rng = makeSeed(r, c, isLeft ? 11 : 29);
                     Plane p;
                     if (initFromPrev) {
+                        CachedPatch patch;
+                        buildCachedPatch(r, c, radius, step, src, dst, patch);
+
                         // 细层：继承粗层上采样斜平面
                         p = (*initFromPrev)[static_cast<size_t>(r) * cols + c];
                         p.d = std::clamp(p.d, minDisp, maxDisp);
                         clampSlope(p.a, p.b, isLeft);
-                        p.cost = evalPlaneCost(r, c, p.d, p.a, p.b, radius, step, dirSign, src, dst);
+                        p.cost = evalCachedPlaneCost(patch, cols, p.d, p.a, p.b, dirSign);
 
                         // 混合模式双源择优：若全分辨率 SGBM 有效，仅当粗层斜平面代价显著更低时才推翻 SGBM，
                         // 从而在纯色/弱纹理平局区保持左右一致，在斜面/错配区由斜平面胜出
@@ -310,7 +454,7 @@ void runLevel(const ViewFeatures& featL,
                             if (sd > invalidSeedThresh && sd >= minDisp && sd <= maxDisp) {
                                 float sa = 0.0f, sb = 0.0f;
                                 estimateSeedSlope(viewSeed, r, c, invalidSeedThresh, isLeft, sa, sb);
-                                const float sc = evalPlaneCost(r, c, sd, sa, sb, radius, step, dirSign, src, dst);
+                                const float sc = evalCachedPlaneCost(patch, cols, sd, sa, sb, dirSign);
                                 if (sc <= p.cost + 0.15f) {
                                     p = {sd, sa, sb, sc};
                                     anchoredBySeed = true;
@@ -323,15 +467,22 @@ void runLevel(const ViewFeatures& featL,
                             const float rd = minDisp + randUnit(rng) * dispSpan;
                             const float ra = randSigned(rng) * 0.45f;
                             const float rb = randSigned(rng) * 0.45f;
-                            const float rc = evalPlaneCost(r, c, rd, ra, rb, radius, step, dirSign, src, dst);
+                            const float rc = evalCachedPlaneCost(patch, cols, rd, ra, rb, dirSign);
                             if (rc < p.cost) {
                                 p = {rd, ra, rb, rc};
                             }
                         }
                     } else {
-                        // 粗层：左右对称混入粗搜/全分辨率种子 + 随机探索，兼顾防网格错格与斜坡发现
+                        // 无粗层初值时：窄带混合模式保留全部有效全分辨率 SGBM 种子与局部斜率；普通粗层按半数棋盘混入种子+随机探索
                         bool usedSeed = false;
-                        if (seedRow && ((r + c) & 1) == 0) {
+                        if (denseFineSeed && seedRow) {
+                            const float sd = seedRow[c];
+                            if (sd > invalidSeedThresh && sd >= minDisp && sd <= maxDisp) {
+                                p.d = sd;
+                                estimateSeedSlope(viewSeed, r, c, invalidSeedThresh, isLeft, p.a, p.b);
+                                usedSeed = true;
+                            }
+                        } else if (seedRow && ((r + c) & 1) == 0) {
                             const int sc = std::clamp(static_cast<int>(c / seedScaleX), 0, viewSeed.cols - 1);
                             const float rawSeed = seedRow[sc];
                             if (rawSeed > invalidSeedThresh) {
@@ -373,15 +524,17 @@ void runLevel(const ViewFeatures& featL,
         {-9, 0}, {9, 0}, {0, -9}, {0, 9},
         {-21, 0}, {21, 0}, {0, -21}, {0, 21}
     };
-    const int (*offsets)[2] = initPlanesL ? kFineOffsets : kCoarseOffsets;
-    const int numOffsets    = initPlanesL ? 12 : 16;
+    const bool hasInitPlanes = (initPlanesL != nullptr);
+    const bool anchoredFine  = hasInitPlanes || denseFineSeed;
+    const int (*offsets)[2]  = hasInitPlanes ? kFineOffsets : kCoarseOffsets;
+    const int numOffsets     = hasInitPlanes ? 12 : 16;
 
     // 混合模式下要求候选平面严格优于当前代价一个极小容差，防止纯色无纹理区随机平局破坏左右一致的 SGBM 初值
     const float improveEps = denseFineSeed ? 0.02f : 0.0f;
 
-    const float initDeltaD = initPlanesL ? std::max(4.0f, dispSpan * 0.08f) : (dispSpan * 0.45f);
-    const float initDeltaS = initPlanesL ? 0.40f : 0.60f;
-    const int refineSteps  = initPlanesL ? 4 : 5;
+    const float initDeltaD = anchoredFine ? std::max(4.0f, dispSpan * 0.08f) : (dispSpan * 0.45f);
+    const float initDeltaS = anchoredFine ? 0.40f : 0.60f;
+    const int refineSteps  = anchoredFine ? 4 : 5;
 
     for (int iter = 0; iter < iterations; ++iter) {
         // 1. 红黑棋盘格空间传播 + 逐级平面微调（左右视图各自执行）
@@ -395,6 +548,7 @@ void runLevel(const ViewFeatures& featL,
 
             for (int parity = 0; parity < 2; ++parity) {
                 cv::parallel_for_(cv::Range(0, rows), [&](const cv::Range& range) {
+                    CachedPatch patch;
                     for (int r = range.start; r < range.end; ++r) {
                         const uchar* mRow = (isLeft && hasMaskL) ? activeMaskL.ptr<uchar>(r) : nullptr;
                         int c = cStart + (((r + cStart) & 1) == parity ? 0 : 1);
@@ -402,6 +556,7 @@ void runLevel(const ViewFeatures& featL,
                             if (mRow && mRow[c] == 0) continue;
 
                             Plane& cur = planes[static_cast<size_t>(r) * cols + c];
+                            buildCachedPatch(r, c, radius, step, src, dst, patch);
 
                             // 多尺度异色空间传播：将近邻与远距好平面延伸到当前像素 (r, c)
                             for (int oi = 0; oi < numOffsets; ++oi) {
@@ -417,8 +572,8 @@ void runLevel(const ViewFeatures& featL,
                                                          + nb.b * static_cast<float>(r - nr);
                                 if (candD < minDisp || candD > maxDisp) continue;
 
-                                const float candCost = evalPlaneCost(
-                                    r, c, candD, nb.a, nb.b, radius, step, dirSign, src, dst);
+                                const float candCost = evalCachedPlaneCost(
+                                    patch, cols, candD, nb.a, nb.b, dirSign);
                                 if (candCost + improveEps < cur.cost) {
                                     cur = {candD, nb.a, nb.b, candCost};
                                 }
@@ -434,8 +589,8 @@ void runLevel(const ViewFeatures& featL,
                                 float candB = cur.b + randSigned(rng) * sRange;
                                 clampSlope(candA, candB, isLeft);
 
-                                const float candCost = evalPlaneCost(
-                                    r, c, candD, candA, candB, radius, step, dirSign, src, dst);
+                                const float candCost = evalCachedPlaneCost(
+                                    patch, cols, candD, candA, candB, dirSign);
                                 if (candCost + improveEps < cur.cost) {
                                     cur = {candD, candA, candB, candCost};
                                 }
@@ -624,7 +779,7 @@ void PatchMatchMatcher::compute(const cv::Mat& bgrL,
 
     const bool useDenseFine = denseFullSeed && !seedDispCoarse.empty() &&
                               seedDispCoarse.size() == normGrayL.size();
-    const int fineIters = useDenseFine ? 2 : 3;
+    const int fineIters = (useDenseFine && useCoarseLevel) ? 2 : 3;
 
     std::vector<Plane> planesL, planesR;
     runLevel(featL, featR,

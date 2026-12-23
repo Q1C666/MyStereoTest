@@ -20,6 +20,7 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
+class QShowEvent;
 class QTimer;
 
 class CameraPreviewDialog : public QDialog {
@@ -38,6 +39,7 @@ signals:
     void captureSaved(bool isCalibration);
 
 protected:
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private slots:
