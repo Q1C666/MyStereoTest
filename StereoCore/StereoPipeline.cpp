@@ -119,6 +119,9 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
         autoUsed = true;
     }
     out.depthColorBgr      = visualizer_.colorizeDepth(out.stereo.depthMap, nearM, farM);
+    if (!out.stereo.roiRect.empty()) {
+        out.depthColorBgr = out.depthColorBgr(out.stereo.roiRect).clone();
+    }
     out.usedAutoDepthRange = autoUsed;
     out.usedDepthNearM     = nearM;
     out.usedDepthFarM      = farM;

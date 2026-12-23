@@ -17,6 +17,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileDialog>
 #include <QFrame>
 #include <QGridLayout>
@@ -137,12 +138,16 @@ void MainWindow::setupUi() {
         sideV->addWidget(datasetCombo_);
 
         auto* pairRow = new QHBoxLayout();
-        pairRow->setSpacing(8);
+        pairRow->setSpacing(6);
         pairSpin_ = makeSpin(1, testCount, 1, sidePanel);
-        pairSpin_->setFixedWidth(96);
+        pairSpin_->setFixedWidth(74);
+        deletePairBtn_ = makeBtn(QStringLiteral(u"删除"), "secBtn", sidePanel, 28);
+        deletePairBtn_->setFixedWidth(48);
+        deletePairBtn_->setToolTip(QStringLiteral(u"将当前选中的左右测试图对移入回收站"));
         pairRow->addWidget(new QLabel(QStringLiteral(u"测试图对"), sidePanel));
         pairRow->addStretch();
         pairRow->addWidget(pairSpin_);
+        pairRow->addWidget(deletePairBtn_);
         sideV->addLayout(pairRow);
 
         sourceBadge_ = new QLabel(sidePanel);
@@ -175,14 +180,18 @@ void MainWindow::setupUi() {
     {
         addSectionTitle(QStringLiteral(u"匹配与重建"));
 
-        auto* runRow = new QHBoxLayout();
-        runRow->setSpacing(8);
         runBtn_ = makeBtn(QStringLiteral(u"运行双目匹配"), nullptr, sidePanel, 34);
         runBtn_->setObjectName(QStringLiteral(u"runBtn"));
-        wlsCheck_ = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
-        runRow->addWidget(runBtn_, 1);
-        runRow->addWidget(wlsCheck_);
-        sideV->addLayout(runRow);
+        sideV->addWidget(runBtn_);
+
+        auto* optRow = new QHBoxLayout();
+        optRow->setSpacing(8);
+        wlsCheck_      = new QCheckBox(QStringLiteral(u"WLS 滤波"), sidePanel);
+        laserRoiCheck_ = new QCheckBox(QStringLiteral(u"仅激光区"), sidePanel);
+        laserRoiCheck_->setToolTip(QStringLiteral(u"自动检测绿色激光投射范围，过滤背景并裁切放大深度图"));
+        optRow->addWidget(wlsCheck_, 1);
+        optRow->addWidget(laserRoiCheck_, 1);
+        sideV->addLayout(optRow);
 
         auto* mainOps = new QHBoxLayout();
         mainOps->setSpacing(6);
@@ -386,6 +395,7 @@ void MainWindow::setupUi() {
     connect(calibBtn_, &QPushButton::clicked, this, &MainWindow::onCalibrateClicked);
     connect(runBtn_, &QPushButton::clicked, this, &MainWindow::onRunClicked);
     connect(openPairBtn_, &QPushButton::clicked, this, &MainWindow::onOpenPairClicked);
+    connect(deletePairBtn_, &QPushButton::clicked, this, &MainWindow::onDeletePairClicked);
     connect(exportBtn_, &QPushButton::clicked, this, &MainWindow::onExportClicked);
     connect(openCloudBtn_, &QPushButton::clicked, this, &MainWindow::onOpenCloudClicked);
     connect(settingsBtn_, &QPushButton::clicked, this, &MainWindow::onOpenSettingsClicked);
@@ -396,6 +406,10 @@ void MainWindow::setupUi() {
     connect(depthView_, &ImageViewWidget::pixelLeft,    this, &MainWindow::onDepthPixelLeft);
     connect(depthView_, &ImageViewWidget::pixelClicked, this, &MainWindow::onDepthPixelClicked);
     connect(wlsCheck_, &QCheckBox::clicked, this, [this](bool) {
+        cfg_ = buildConfigFromUi();
+        cfg_.saveToFile(cfg_.configPath());
+    });
+    connect(laserRoiCheck_, &QCheckBox::clicked, this, [this](bool) {
         cfg_ = buildConfigFromUi();
         cfg_.saveToFile(cfg_.configPath());
     });
@@ -416,6 +430,7 @@ void MainWindow::applyConfigToUi(const AppConfig& cfg) {
     }
     pairSpin_->setValue(std::clamp(cfg.testPairIndex + 1, pairSpin_->minimum(), pairSpin_->maximum()));
     wlsCheck_->setChecked(cfg.matcher.useWlsFilter);
+    laserRoiCheck_->setChecked(cfg.matcher.autoLaserRoi);
 
     imageTabs_->setTabText(
         0, cfg.autoDepthRange
@@ -428,6 +443,7 @@ AppConfig MainWindow::buildConfigFromUi() const {
     cfg.datasetDir             = datasetCombo_->currentData().toString().toStdString();
     cfg.testPairIndex          = pairSpin_->value() - 1;
     cfg.matcher.useWlsFilter   = wlsCheck_->isChecked();
+    cfg.matcher.autoLaserRoi   = laserRoiCheck_->isChecked();
     cfg.forceRecalibrate       = false;
     cfg.matcher.sanitize();
     return cfg;
@@ -448,14 +464,21 @@ void MainWindow::updatePairPreview() {
     }
 
     std::string imgPath;
+    bool canDelete = false;
     if (useCustomPair_) {
         imgPath = customLeftPath_;
     } else {
         const std::vector<std::string> lefts = listImages(cfg_.testDirLeft());
+        const std::vector<std::string> rights = listImages(cfg_.testDirRight());
+        const int pairCount = static_cast<int>(std::min(lefts.size(), rights.size()));
         if (!lefts.empty()) {
             const int idx = std::clamp(pairSpin_->value() - 1, 0, static_cast<int>(lefts.size()) - 1);
             imgPath = lefts[idx];
         }
+        canDelete = !isRunning_ && pairCount > 0;
+    }
+    if (deletePairBtn_) {
+        deletePairBtn_->setEnabled(canDelete);
     }
 
     if (imgPath.empty()) {
@@ -660,6 +683,7 @@ void MainWindow::onRunClicked() {
 
     isRunning_ = true;
     datasetCombo_->setEnabled(false);
+    deletePairBtn_->setEnabled(false);
     calibBtn_->setEnabled(false);
     calibDlgBtn_->setEnabled(false);
     runBtn_->setEnabled(false);
@@ -716,6 +740,12 @@ void MainWindow::applyResult(const RunResult& res) {
     calibBtn_->setEnabled(true);
     calibDlgBtn_->setEnabled(true);
     runBtn_->setEnabled(true);
+    if (deletePairBtn_) {
+        const int pairCount = static_cast<int>(std::min(
+            listImages(cfg_.testDirLeft()).size(),
+            listImages(cfg_.testDirRight()).size()));
+        deletePairBtn_->setEnabled(!useCustomPair_ && pairCount > 0);
+    }
 
     if (!res.ok) {
         showStatus(QStringLiteral(u"运行失败"));
@@ -763,11 +793,17 @@ void MainWindow::applyResult(const RunResult& res) {
         .arg(lastFrame_.procSize.width).arg(lastFrame_.procSize.height));
     sumElapsed_->setText(QStringLiteral(u"%1 秒").arg(lastFrame_.elapsedSec, 0, 'f', 2));
 
-    showStatus(QStringLiteral(u"完成：%1（%2 秒 | 视差 [%3, %4)）")
+    const QString roiSuffix = !lastFrame_.stereo.roiRect.empty()
+        ? QStringLiteral(u" | 激光区 %1×%2")
+              .arg(lastFrame_.stereo.roiRect.width)
+              .arg(lastFrame_.stereo.roiRect.height)
+        : (cfg_.matcher.autoLaserRoi ? QStringLiteral(u" | 未检出绿激光") : QString());
+    showStatus(QStringLiteral(u"完成：%1（%2 秒 | 视差 [%3, %4)%5）")
         .arg(QString::fromLocal8Bit(lastFrame_.pairName.c_str()))
         .arg(lastFrame_.elapsedSec, 0, 'f', 2)
         .arg(lastFrame_.stereo.usedMinDisp)
-        .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp));
+        .arg(lastFrame_.stereo.usedMinDisp + lastFrame_.stereo.usedNumDisp)
+        .arg(roiSuffix));
 
     updateCalibStatusUi();
     if (rectDialog_ && rectDialog_->isVisible()) {
@@ -809,6 +845,55 @@ void MainWindow::onOpenPairClicked() {
     updatePairPreview();
 
     onRunClicked();
+}
+
+void MainWindow::onDeletePairClicked() {
+    if (isRunning_ || useCustomPair_) {
+        return;
+    }
+
+    const std::vector<std::string> lefts = listImages(cfg_.testDirLeft());
+    const std::vector<std::string> rights = listImages(cfg_.testDirRight());
+    const int pairCount = static_cast<int>(std::min(lefts.size(), rights.size()));
+    if (pairCount <= 0) {
+        return;
+    }
+
+    const int idx = std::clamp(pairSpin_->value() - 1, 0, pairCount - 1);
+    const QString pathL = QString::fromLocal8Bit(lefts[idx].c_str());
+    const QString pathR = QString::fromLocal8Bit(rights[idx].c_str());
+    const QString nameL = QFileInfo(pathL).fileName();
+    const QString nameR = QFileInfo(pathR).fileName();
+
+    const auto reply = QMessageBox::question(
+        this,
+        QStringLiteral(u"删除测试图对"),
+        QStringLiteral(u"确认将第 %1 对图片移入回收站？\n\n左图：%2\n右图：%3")
+            .arg(idx + 1).arg(nameL).arg(nameR),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (reply != QMessageBox::Yes) {
+        return;
+    }
+
+    const bool okL = QFile::moveToTrash(pathL);
+    const bool okR = QFile::moveToTrash(pathR);
+
+    resetFrameState();
+    refreshTestPairRange();
+    cfg_.testPairIndex = pairSpin_->value() - 1;
+    cfg_.saveToFile(cfg_.configPath());
+    updatePairPreview();
+
+    if (okL && okR) {
+        errorBanner_->hide();
+        showStatus(QStringLiteral(u"已移入回收站：%1").arg(nameL));
+    } else {
+        errorBanner_->setText(QStringLiteral(u"删除未完全成功（左图：%1，右图：%2），请检查文件是否被占用")
+            .arg(okL ? QStringLiteral(u"已移入回收站") : QStringLiteral(u"失败"))
+            .arg(okR ? QStringLiteral(u"已移入回收站") : QStringLiteral(u"失败")));
+        errorBanner_->show();
+    }
 }
 
 void MainWindow::onExportClicked() {
@@ -1029,14 +1114,18 @@ void MainWindow::onDepthPixelHovered(int x, int y) {
     if (!hasValidFrame_ || lastFrame_.stereo.points3D.empty()) {
         return;
     }
-    if (y < 0 || y >= lastFrame_.stereo.points3D.rows ||
-        x < 0 || x >= lastFrame_.stereo.points3D.cols) {
+    const cv::Point off = lastFrame_.stereo.roiRect.empty()
+        ? cv::Point(0, 0) : lastFrame_.stereo.roiRect.tl();
+    const int sx = x + off.x;
+    const int sy = y + off.y;
+    if (sy < 0 || sy >= lastFrame_.stereo.points3D.rows ||
+        sx < 0 || sx >= lastFrame_.stereo.points3D.cols) {
         return;
     }
-    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(y, x);
+    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(sy, sx);
     if (pt[2] > 0.0f && std::isfinite(pt[2])) {
         QString hoverText = QStringLiteral(u"像素 (%1, %2)  %3")
-            .arg(x).arg(y).arg(formatPoint3D(pt));
+            .arg(sx).arg(sy).arg(formatPoint3D(pt));
         if (measure3DPts_.size() == 1) {
             const double dist = cv::norm(pt - measure3DPts_[0]);
             hoverText = QStringLiteral(u"实时距离 %1  |  ").arg(formatDistance3D(dist)) + hoverText;
@@ -1059,12 +1148,16 @@ void MainWindow::onDepthPixelClicked(int x, int y, Qt::MouseButton button) {
     if (button != Qt::LeftButton || !hasValidFrame_ || lastFrame_.stereo.points3D.empty()) {
         return;
     }
-    if (y < 0 || y >= lastFrame_.stereo.points3D.rows ||
-        x < 0 || x >= lastFrame_.stereo.points3D.cols) {
+    const cv::Point off = lastFrame_.stereo.roiRect.empty()
+        ? cv::Point(0, 0) : lastFrame_.stereo.roiRect.tl();
+    const int sx = x + off.x;
+    const int sy = y + off.y;
+    if (sy < 0 || sy >= lastFrame_.stereo.points3D.rows ||
+        sx < 0 || sx >= lastFrame_.stereo.points3D.cols) {
         return;
     }
 
-    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(y, x);
+    const cv::Vec3f pt = lastFrame_.stereo.points3D.at<cv::Vec3f>(sy, sx);
     if (!(pt[2] > 0.0f && std::isfinite(pt[2]))) {
         updateMeasureBar(QStringLiteral(u"该像素无有效深度，请点击有颜色的区域"));
         return;

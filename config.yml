@@ -7,7 +7,8 @@ procWidth: 1400
 autoNumDisp: 1
 numDisp: 256
 blockSize: 5
-useWlsFilter: 1
+useWlsFilter: 0
+autoLaserRoi: 1
 wlsLambda: 8000.
 wlsSigma: 1.5
 wlsConfidenceThresh: 128.
@@ -19,7 +20,7 @@ maxCloudDepthM: 6.
 plyStride: 2
 plyEdgeJumpPct: 2.
 datasetDir: data
-testPairIndex: 1
+testPairIndex: 3
 forceRecalibrate: 0
 leftCameraSerial: DA4278831
 rightCameraSerial: DA4278938

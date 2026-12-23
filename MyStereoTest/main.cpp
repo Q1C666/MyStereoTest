@@ -100,6 +100,47 @@ bool runSelfChecks(std::string& errOut) {
             return false;
         }
     }
+
+    // 5. 验证绿色激光区域自动检测：白底绿网能框出且无激光白底安全回退
+    {
+        cv::Mat mask;
+        cv::Rect rect;
+        cv::Mat neutral(240, 320, CV_8UC3, cv::Scalar(180, 180, 180));
+        if (StereoMatcher::detectGreenLaserRoi(neutral, mask, rect)) {
+            errOut = "自检失败：无激光中性图误检出了激光 ROI";
+            return false;
+        }
+        cv::Mat withLaser = neutral.clone();
+        for (int y = 70; y <= 170; y += 10) {
+            withLaser.row(y).colRange(100, 220).setTo(cv::Scalar(40, 210, 45));
+        }
+        for (int x = 100; x <= 220; x += 10) {
+            withLaser.col(x).rowRange(70, 170).setTo(cv::Scalar(40, 210, 45));
+        }
+        if (!StereoMatcher::detectGreenLaserRoi(withLaser, mask, rect) ||
+            rect.x > 100 || rect.y > 70 ||
+            rect.x + rect.width < 220 || rect.y + rect.height < 170) {
+            errOut = "自检失败：未能准确包围合成绿色激光网格区域";
+            return false;
+        }
+    }
+
+    // 6. 验证保边小针孔修补：连续表面 3px 缝能补全，深度断层处绝不跨边乱补
+    {
+        cv::Mat disp(1, 20, CV_32FC1, cv::Scalar(100.0f));
+        cv::Mat mask(1, 20, CV_8UC1, cv::Scalar(255));
+        // 连续表面 3px 针孔 [4..6]
+        for (int c = 4; c <= 6; ++c) { disp.at<float>(0, c) = 0.0f; mask.at<uchar>(0, c) = 0; }
+        // 深度断层处 2px 缝 [12..13]，左侧 100、右侧 130
+        for (int c = 14; c < 20; ++c) { disp.at<float>(0, c) = 130.0f; }
+        for (int c = 12; c <= 13; ++c) { disp.at<float>(0, c) = 0.0f; mask.at<uchar>(0, c) = 0; }
+        StereoMatcher::fillSmallPinholes(disp, mask);
+        if (mask.at<uchar>(0, 5) == 0 || std::abs(disp.at<float>(0, 5) - 100.0f) > 1e-3f ||
+            mask.at<uchar>(0, 12) != 0 || mask.at<uchar>(0, 13) != 0) {
+            errOut = "自检失败：保边小针孔修补行为不符合预期";
+            return false;
+        }
+    }
     return true;
 }
 
@@ -109,6 +150,8 @@ int main(int argc, char** argv) {
     bool useDataDataset = false;
     bool hasWlsFlag = false;
     bool wlsFlagValue = false;
+    bool hasLaserRoiFlag = false;
+    bool laserRoiFlagValue = false;
     bool hasPairFlag = false;
     int pairFlagValue = 0;
     bool recalib = false;
@@ -123,6 +166,12 @@ int main(int argc, char** argv) {
         } else if (arg == "--no-wls") {
             hasWlsFlag = true;
             wlsFlagValue = false;
+        } else if (arg == "--laser-roi") {
+            hasLaserRoiFlag = true;
+            laserRoiFlagValue = true;
+        } else if (arg == "--no-laser-roi") {
+            hasLaserRoiFlag = true;
+            laserRoiFlagValue = false;
         } else if (arg == "--recalib") {
             recalib = true;
         } else if (arg == "--save-config") {
@@ -148,6 +197,9 @@ int main(int argc, char** argv) {
     }
     if (hasWlsFlag) {
         cfg.matcher.useWlsFilter = wlsFlagValue;
+    }
+    if (hasLaserRoiFlag) {
+        cfg.matcher.autoLaserRoi = laserRoiFlagValue;
     }
     if (hasPairFlag) {
         cfg.testPairIndex = pairFlagValue;
@@ -196,6 +248,11 @@ int main(int argc, char** argv) {
               << "  有效像素 : " << std::setprecision(1) << frame.stereo.validRatioPct << " %"
               << " | 深度中位数=" << std::setprecision(2) << frame.stereo.medianDepthM << " m"
               << " | 耗时=" << frame.elapsedSec << " 秒\n";
+    if (!frame.stereo.roiRect.empty()) {
+        std::cout << "  激光区域 : (" << frame.stereo.roiRect.x << ", " << frame.stereo.roiRect.y
+                  << ") " << frame.stereo.roiRect.width << "x" << frame.stereo.roiRect.height
+                  << " (深度图已裁切)\n";
+    }
 
     const int cr = frame.stereo.points3D.rows / 2;
     const int cc = frame.stereo.points3D.cols / 2;

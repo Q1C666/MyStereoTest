@@ -105,6 +105,7 @@ bool AppConfig::loadFromFile(const std::string& path) {
         readIfPresent(storage, "numDisp", matcher.numDisp);
         readIfPresent(storage, "blockSize", matcher.blockSize);
         readBoolIfPresent(storage, "useWlsFilter", matcher.useWlsFilter);
+        readBoolIfPresent(storage, "autoLaserRoi", matcher.autoLaserRoi);
         readIfPresent(storage, "wlsLambda", matcher.wlsLambda);
         readIfPresent(storage, "wlsSigma", matcher.wlsSigma);
         readIfPresent(storage, "wlsConfidenceThresh", matcher.wlsConfidenceThresh);
@@ -155,6 +156,7 @@ bool AppConfig::saveToFile(const std::string& path) const {
         storage << "numDisp"           << safeMatcher.numDisp;
         storage << "blockSize"         << safeMatcher.blockSize;
         storage << "useWlsFilter"      << (safeMatcher.useWlsFilter ? 1 : 0);
+        storage << "autoLaserRoi"      << (safeMatcher.autoLaserRoi ? 1 : 0);
         storage << "wlsLambda"         << safeMatcher.wlsLambda;
         storage << "wlsSigma"          << safeMatcher.wlsSigma;
         storage << "wlsConfidenceThresh" << safeMatcher.wlsConfidenceThresh;

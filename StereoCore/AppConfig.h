@@ -15,6 +15,7 @@ struct MatcherParams {
     int numDisp      = 256;     // 手动视差搜索范围（必须是 16 的正整数倍）
     int blockSize    = 5;       // 匹配窗口边长（必须是 >= 3 的奇数）
     bool useWlsFilter = false;  // 是否启用 OpenCV ximgproc WLS 边缘引导去噪滤波
+    bool autoLaserRoi = false;  // 是否自动检测绿色激光区域并裁切深度图/过滤背景
     double wlsLambda = 8000.0;  // WLS 平滑正则强度
     double wlsSigma  = 1.5;     // WLS 对原图边缘的颜色敏感度
     double wlsConfidenceThresh = 128.0; // WLS 置信度过滤阈值（0~255，0=关闭）

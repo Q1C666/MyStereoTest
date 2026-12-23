@@ -22,11 +22,24 @@ struct StereoResult {
     int usedMinDisp = 0;        // 实际使用的最小视差起点（会聚双目自动估计）
     int usedNumDisp = 0;        // 实际使用的视差搜索宽度
     bool usedWls = false;       // 本次是否启用了 WLS 滤波
+    cv::Rect roiRect;           // 命中自动激光区时为裁切矩形，否则为空（全图）
 };
 
 // 立体匹配器：内部缓存 OpenCV SGBM 与 WLS 滤波器实例，参数不变时不重复创建
 class StereoMatcher {
 public:
+    // 自动检测校正左图中的绿色激光投射区域（无明显绿激光时返回 false 回退全图）
+    static bool detectGreenLaserRoi(const cv::Mat& bgrL,
+                                    cv::Mat& outMask,
+                                    cv::Rect& outRect);
+
+    // 极保守的保边小针孔修补：仅对窄缝且两侧视差连续的像素线性插值，不跨深度断层、不扩散大洞
+    static void fillSmallPinholes(cv::Mat& disparity,
+                                  cv::Mat& validMask,
+                                  const cv::Mat& allowedMask = cv::Mat(),
+                                  int maxGapPx = 5,
+                                  float maxDispDiff = 2.5f);
+
     StereoResult compute(const cv::Mat& smallL,
                          const cv::Mat& smallR,
                          const StereoCalibData& calib,
@@ -42,7 +55,8 @@ private:
                                         bool autoNumDisp,
                                         int manualNumDisp,
                                         int& outMinDisp,
-                                        int& outNumDisp);
+                                        int& outNumDisp,
+                                        const cv::Mat& roiMask = cv::Mat());
 
     bool initialized_ = false;
     MatcherParams cachedParams_;

@@ -37,6 +37,7 @@ private slots:
     void onCalibrateClicked();
     void onRunClicked();
     void onOpenPairClicked();
+    void onDeletePairClicked();
     void onExportClicked();
     void onOpenCloudClicked();
     void onOpenSettingsClicked();
@@ -73,10 +74,12 @@ private:
     // 左侧控制栏
     QComboBox* datasetCombo_  = nullptr;
     QSpinBox* pairSpin_       = nullptr;
+    QPushButton* deletePairBtn_ = nullptr;
     QPushButton* openPairBtn_ = nullptr;
     QLabel* sourceBadge_      = nullptr;
     QLabel* pairThumbLabel_   = nullptr;
     QCheckBox* wlsCheck_      = nullptr;
+    QCheckBox* laserRoiCheck_ = nullptr;
     QLabel* calibStatusBadge_ = nullptr;
 
     QPushButton* calibBtn_    = nullptr;

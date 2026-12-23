@@ -7,93 +7,77 @@
 ## 1. 仓库、分支与硬件现状
 - **工作区路径**：`G:\Code\CPP\MyStereoTest`（解决方案 `MyStereoTest.slnx`，含 `StereoCore`、`MyStereoGui`、`MyStereoTest`）
 - **GitHub 仓库**：`https://github.com/Q1C666/MyStereoTest.git`
-- **当前分支**：`feat/calib-workflow`（从 `main` 切出；`main` 停在 `2b770c1`；**未经用户明确同意，不要将 `feat/calib-workflow` 合并回 `main`**）
-- **开发主机硬件**：笔记本配备 **RTX 3060（6 GB 显存）**，具备运行轻量/主流深度学习立体匹配模型（CREStereo / IGEV-Stereo / RAFT-Stereo / FoundationStereo ViT-Small）的条件。
+- **分支结构**：
+  - `main`：停在 `2b770c1`（**未经用户明确同意，不要主动合并回 `main`**）；
+  - `feat/calib-workflow`：已完成全部标定、交互、激光 ROI 与 SGBM 调优的稳定存档基线；
+  - `feat/patchmatch-stereo`：基于最新稳定存档切出的新开发分支，用于下一阶段实现 **PatchMatch Stereo（倾斜平面匹配）**。
+- **开发主机硬件**：笔记本配备 **RTX 3060（6 GB 显存）**。
 - **实机双目硬件**：两台海康机器人 **MV-CS200-10GC**（`5472×3648` 2000 万像素 GigE 彩色相机，左 `DA4278831`、右 `DA4278938`）
-  - **当前物理姿态**：固定约 **`60.4°`** 内八字会聚支架、物理基线 **`14.92 cm`**；后续目标用于测量**近距离小物件（≤1 m，主要 20~30 cm）**，且**未来可能会调小支架夹角**（几何推荐 `28°~35°`，光轴交点落在 `25~30 cm`）。
+  - **当前物理姿态**：固定约 **`60.4°`** 内八字会聚支架、物理基线 **`14.92 cm`**；目标测量近距离小物件（20~30 cm，当前实拍多在 ~17 cm）；未来计划调小支架夹角至 `28°~35°`。
+  - **新增主动光硬件**：已加装绿色 **规则网格激光模块**（DOE 衍射交叉网，中心带零级过曝亮斑）。
   - **数据与缓存（均被 `.gitignore` 忽略，不入库）**：
-    - `demo_data/{calib,test}/{left,right}/`：平行双目示例集（24 对 `6×4` / `60 mm` 标定图 + 12 对室内 3 m 测试图，命令行回归默认基准）。
-    - `data/{calib,test}/{left,right}/`：实拍目录，含 11 对手机屏棋盘格标定图（`9×6` / `4.80 mm`）和 10 对实物图（含 `pair 1` 银行卡、`pair 9` OPPO 纯白耳机盒）。
-    - `out/calib_demo.yml` 与 `out/calib_data.yml`：按数据源隔离的默认标定档案；每次点击「导出 out/」覆盖写入 `cloud.ply`、`depth.png`、`disparity.png`、`rectified_pair.png`。
+    - `demo_data/{calib,test}/{left,right}/`：平行双目示例集（命令行回归默认基准）。
+    - `data/{calib,test}/{left,right}/`：实拍目录，当前包含 5 对关键测试图：
+      - `pair 0`（`cap_20261221_165415_633.png`）：无激光银行卡；
+      - `pair 1`（`obj_20261223_130428_313.png`）：绿激光 + A4 纸底 + OPPO 耳机盒；
+      - `pair 2/3`（`obj_20261223_130653_851.png` / `130719_034.png`）：绿激光 + 平铺 A4 纸；
+      - `pair 4`（`obj_20261223_131036_622.png`）：绿激光 + 揉皱的 A4 纸（最佳“斜坡变形”对照测试样本）。
+    - `out/calib_demo.yml` 与 `out/calib_data.yml`：按数据源隔离的默认标定档案。
 
 ---
 
-## 2. 当前任务定位与核心结论
-- **已完成阶段性验证（标定几何已洗清嫌疑）**：
-  - 用国标银行卡（`85.60 mm × 53.98 mm`）实测导出点云，平面笔直无碗状弯曲，实测长度 **`84.2 mm`**（误差 ~`1.4 mm / 1.6%`），证明 **60° 标定、`Q` 矩阵、极线校正与 3D 重建几何精度已基本过关**。
-- **当前主要方向**：聚焦**提升立体匹配在弱纹理/反光/大夹角小物件上的完整度与质量**（下一步重点评估深度学习立体匹配后端或调整支架夹角），同时保持代码对不同距离与夹角的通用性。
+## 2. 本轮已完成并存档的内容（`Release | x64` 0 错误 0 警告，6 项自检全部 PASS）
+
+### A. 自动绿色激光区检测与深度图裁切（`StereoCore` + `MyStereoGui`）
+1. **`StereoMatcher::detectGreenLaserRoi()`**：
+   - 基于绿通道超额 `G - max(R, B)` + Otsu 自适应阈值（夹紧 `[22, 75]`）+ 闭运算 + 主连通块凸包外扩，自动贴合斜四边形激光区；画面无明显绿激光（如 `demo_data`）时安全回退全图。
+   - 命中时仅按极线行带 `[y0, y1]` 送入粗搜/SGBM/WLS 提速、粗搜只采样激光区、区外背景置零、有效像素占比以激光区为分母；`StereoPipeline` 直接将 `depthColorBgr` 裁切放大到 `roiRect`，`MainWindow` 悬停读 3D 与两点测距自动加 `roiRect.tl()` 偏移保持零错位。
+2. **主界面一键勾选与删除图对（`MainWindow`）**：
+   - 左侧栏新增「**仅激光区**」一键勾选（持久化至 `config.yml` 的 `autoLaserRoi`）；
+   - 「测试图对」数字框右侧新增「**删除**」按钮：弹窗列出左右文件名、默认选「否」，确认后用 `QFile::moveToTrash()` 成对移入 Windows 回收站并同步刷新序号、缩略图与状态。
+
+### B. 传统 SGBM 匹配质量深度调优（[StereoMatcher.cpp](StereoCore/StereoMatcher.cpp)）
+1. **局部零均值方差归一化（`normalizeLocalContrast`）**：匹配前对行带灰度做 `(I - localMean) / (localStd + 12)`，显著削弱 60° 左右反光差异与明暗不均，消除 `pair 1` 耳机盒满屏错格碎点；会聚黑边掩码仍保留在未归一化原始灰度上判断。
+2. **SGBM 升级为 `P2 = 48 * bs²` + 8 方向 `MODE_HH`**（粗搜仍保留 `MODE_SGBM_3WAY`）：更稳地锁住周期网格并改善斜向折痕连续性。
+3. **WLS 激光引导图平滑**：命中「仅激光区」且开启 WLS 时，对送入 WLS 的彩色引导图先做 `GaussianBlur(sigma=3.0)` 抹掉高频绿网格线、保留物体大轮廓，避免 WLS 把激光线误判成几何边界。
+4. **保边小针孔修补（`StereoMatcher::fillSmallPinholes`）**：仅对缝宽 `<= 5 px` 且两侧有效视差差 `<= 2.5 px` 的连续表面微小针孔做单遍读写分离线性插值，不跨深度断层、不扩散大洞。
+
+### 最新回归基准（`Release | x64` 0 错误 0 警告）
+- **`demo_data` pair 0**：SGBM **`76.6%`** (`3.01 m`, `1.46 s`) | WLS **`68.8%`** (`3.03 m`, `2.35 s`)，6 项自检 `PASS`（含激光 ROI 与针孔修补单测）。
+- **`data` pair 1（耳机盒，激光区）**：SGBM **`50.0%`**（最初基线 `34.4%`，`0.15 m`）| WLS **`33.1%`**（原 `27.1%`）。
+- **`data` pair 3（平纸，激光区）**：SGBM **`99.9%`**（最初基线 `89.9%`，`0.17 m`）。
+- **`data` pair 4（揉皱纸，激光区）**：SGBM **`76.5%`**（最初基线 `54.3%`，`0.17 m`）| WLS **`62.9%`**（原 `52.0%`，中心 3D 恢复有效）。
 
 ---
 
-## 3. 本轮已完成内容（`Release | x64` 全量编译 0 错误 0 警告并回归通过）
-
-### A. 点云质量与通用自适应算法（`StereoCore`）
-1. **WLS 置信度过滤 + PLY 边缘深度跳变剔除**（已合入前序提交 `b207bd2`）
-   - `StereoMatcher` 启用 WLS 时读取 `wlsFilter_->getConfidenceMap()`，剔除低于 `wlsConfidenceThresh`（默认 `128`，`0` 关闭）的遮挡盲区与弱纹理涂抹假平面。
-   - `StereoVisualizer::savePly()` 增加 4 邻域相对深度跳变检测（`plyEdgeJumpPct` 默认 `2.0%`，按当前深度比例判定，兼顾近距小件与远景），剔除前背景交界拉丝飞点。
-2. **全角度自适应 `minDisp` + 自动视差范围（`autoNumDisp`）**
-   - `StereoMatcher` 将原先仅限 `>=10°` 的会聚粗搜升级为通用 `estimateDisparityWindow()`：无论平行还是任意会聚夹角，均在 `1/4` 缩图上宽范围粗搜，用 `Q` 矩阵做 `0.03~20 m` 物理过滤，再以 `10%~90%` 分位围绕中位数自动定 `[minDisp, numDisp]`（平行远景自动保持 `minDisp=0` 不裁背景，平行近距微距自动前移 `minDisp`，彻底消除未来支架调到 `<10°` 后拍 20~30 cm 物体变全黑的隐患）。
-   - 对粗搜与正式 SGBM 均增加 `numDisparities < cols` 动态封顶保护。
-3. **自动点云最大深度（`autoMaxCloudDepth`）**
-   - `StereoVisualizer::computeAutoMaxCloudDepth()` 按当前帧有效深度 `98%` 分位 × `1.2` 自动截断远处飞点，在「导出 out/」、「打开点云」及内置 3D 预览中统一生效。
-4. **VS 工程 UTF-8 源码编码修复**
-   - `StereoCore.vcxproj` 与 `MyStereoTest.vcxproj` 补齐 `/source-charset:utf-8 /execution-charset:.936`，消除 VS IntelliSense 在无 BOM UTF-8 中文注释下的 135 条连锁假红线。
-
-### B. 桌面工作台交互升级（`MyStereoGui`）
-1. **内置 OpenGL 3D 点云标签页（`PointCloudWidget.{h,cpp}`）**
-   - 借助 Qt 6 自带 `opengl;openglwidgets`（零新增第三方库）实现 GPU VBO 点云预览，采用类 CloudCompare 深蓝竖向渐变背景；支持左键旋转、右键/中键平移、滚轮缩放、双击复位、点大小 `1~8 px` 调节，已适配高 DPI，**用户已实机打开验证，效果良好**。
-   - 右侧主视图移除冗余的「视差图」标签页，精简为「**深度图**」与「**3D 点云**」两页；当前帧视差窗口 `[min, max)` 合并显示在左侧完成状态条。
-   - 保留「打开点云」按钮（若当前帧未导出会先自动写出 `out/cloud.ply` 再调用系统默认程序如 CloudCompare 打开）。
-2. **深度图鼠标悬停读 3D + 两点直线测距 + 5 倍像素放大镜（`ImageViewWidget` + `MainWindow`）**
-   - 悬停深度图自动在光标旁弹出 `125×125` 圆角 5 倍清晰像素放大镜（正中带十字准星与单像素红框，近边缘自动避让）；
-   - 左键点两点直接绘制测距线与标签（`<1 m` 显示 `mm`，`≥1 m` 显示 `m`），选第二点时带淡淡红白虚线参考线与状态条实时距离预览，右键清除。
-3. **高级参数弹窗精简与联动置灰（`SettingsDialog`）**
-   - 「自动视差范围」「自动色标」「自动点云最大深度」统一收进参数设置，勾选时对应手动输入框与标签自动置灰；「WLS 滤波」移至主栏「运行双目匹配」按钮右侧。
-   - 去掉参数末尾冒号，隐藏长括号解释，在原带注释项旁保留 `13×13` 淡色圆形 `?` 徽标（重写 `enterEvent` 实现鼠标移入即时弹出说明）。
-
-### 最新回归验证基准（`Release | x64` 0 错误 0 警告）
-- `demo_data` pair 0（SGBM，自动 `[0, 208)`）：有效像素 `68.4%` | 深度中位数 `3.00 m` | 耗时 `0.35 s`。
-- `demo_data` pair 0（WLS `conf>=128`，自动 `[0, 208)`）：有效像素 `54.3%` | 深度中位数 `3.00 m` | 耗时 `0.50 s`。
-- `data` pair 1 银行卡（WLS `conf>=128`，自动 `[-448, -64)`）：有效像素 `31.4%` | 深度中位数 `0.17 m` | 耗时 `0.88 s`。
-- `data` pair 9 耳机盒（WLS `conf>=128`，自动 `[-352, 32)`）：有效像素 `4.7%` | 深度中位数 `0.17 m` | 耗时 `0.98 s`。
+## 3. 核心诊断结论与当前瓶颈（下一阶段为什么做 PatchMatch Stereo）
+- 通过对揉皱纸（`pair 4`）孔洞逐项关闭 SGBM 过滤条件的对照排查，证实：
+  - **超过一半的残留大孔洞（`17.3%`）来自 60° 大夹角 + 17 cm 近距下的“斜坡透视压缩撞车”（Foreshortening）**：左图 10 px 宽的斜面在右图压缩成 6 px，OpenCV `StereoSGBM` 的前端平行平块假设 + 底层一对一唯一映射检测会强制判无效（即便关闭 `disp12`/`uniqueness`/`speckle` 仍为无效）。
+  - OpenCV 原生 `StereoSGBM` 在当前硬件下已接近上限；而 **PatchMatch Stereo（倾斜平面匹配）** 是纯传统通用几何算法，为每个像素估计连续倾斜平面 $d(u, v) = a u + b v + c$，让匹配窗口随真实表面坡度自动变形，从根上突破大夹角斜面/曲面瓶颈。
 
 ---
 
-## 4. 当前卡住的问题 / 已知局限
-1. **传统 SGBM 在 60° 大夹角 + 纯白/光滑反光物件上存在物理与算法制约**：
-   - 如纯白耳机盒（`data pair 9`），裸 SGBM 仅能匹配 `18.5%`，开启 `wlsConfidenceThresh=128` 严格去假面后仅剩 `4.7%~7.5%`；调低置信度阈值（如 `0~32`）虽可补密但会重新引入 WLS 涂抹弯曲。
-   - **用户当前明确偏好**：暂不优先上深度学习模型；PNG 抓拍体积大也不在意，保持无损即可。
+## 4. 踩过的坑与关键经验（下轮避坑必看）
+1. **调参已验证的坑（勿重复踩）**：粗搜定窗改 `2%~98%` 会拉偏 `pair 1` 视差窗导致崩盘（保持 `10%~90%`）；降低 `P2`（`32→16`）或降低 `procWidth`（`1400→1000`）在规则网格下全面倒退。
+2. **局部归一化后切忌拿归一化灰度判会聚黑边**：黑边 `0` 归一化后会变成 `128`，必须保留 `rawGrayL` 来构造会聚 `insideLeft` 与粗搜黑边掩码。
+3. **`MODE_HH` 内存边界**：`1400×933×384` 全图代价体约占 `~1 GB` 临时内存，不要同时把 `procWidth` 拉得过高。
+4. **旧坑备忘**：
+   - `StereoSGBM` 必须满足 `numDisparities < image.cols`；
+   - `MyStereoGui` 带 `Q_OBJECT` 头文件必须登记 `<QtMoc>`；
+   - 链接报 `LNK1104` 是旧 `MyStereoGui.exe` 仍在运行，不要强杀正连着海康 GigE 相机的进程，先让用户正常关闭窗口再编译；
+   - `StereoCore` 保持纯 C++20 + OpenCV，零 Qt / 零 `<windows.h>` / 零相机 SDK。
 
 ---
 
-## 5. 踩过的坑与关键经验（下轮避坑必看）
-1. **OpenCV `StereoSGBM` 必须满足 `numDisparities < image.cols`**：
-   - `1400 px` 缩 1/4 后粗图宽仅 `350 px`，若 `cNum = 384 > 350`，OpenCV 内部无符号整数下溢会直接抛出 `Failed to allocate 18446744073709297913 bytes` 崩溃！必须按 `((cols - 32) / 16) * 16` 动态封顶。
-2. **粗搜自动定窗不能用 `2%~98%` 分位**：
-   - 弱纹理/白纸图尾部 2%~5% 存在极端误匹配野点，会直接把 `numDisp` 拉爆到上限并拖偏窗口中心；改用 **`10%~90%` 分位 + 以中位数 `dMid` 为中心**才稳健。
-3. **平行双目远景切忌轻易抬高 `minDisp`**：
-   - 当 `!isConvergent` 且 `dHigh` 未超 `safeMaxNum - 48` 时应固定 `minDisp = 0`，否则会裁掉远景墙面导致 `demo_data` 有效像素骤降。
-4. **Qt/MSBuild 新增 `<QtModules>` 的一次延迟坑**：
-   - 往 `MyStereoGui.vcxproj` 加 `opengl;openglwidgets` 后，首次 MSBuild 运行时 qmake 生成新的 `qtvars.props` 发生在评估之后，首次会报找不到 `QOpenGLBuffer`；**再编一次**即正常通过。
-5. **Qt 6 `QOpenGLWidget::resizeGL(w, h)` 的高 DPI 陷阱**：
-   - `resizeGL` 收到的是逻辑像素，Windows 125%/150% 缩放下 `glViewport` 必须乘以 `devicePixelRatioF()`，否则 3D 画面只挤在左下角。
-6. **Qt `QToolTip` 默认悬停延迟问题**：
-   - 普通 `QLabel::setToolTip` 在 Windows 下延迟较长易被误认为无响应；小问号 `HelpBadge` 通过重写 `enterEvent(QEnterEvent*)` 直接调用 `QToolTip::showText()` 实现移入即显。
-7. **老坑备忘**：
-   - 棋盘格检测维持“降采样经典 `FILTER_QUADS` 优先 → SB 兜底 → 左右方向对齐”；
-   - `StereoCore.vcxproj` / `MyStereoTest.vcxproj` 保持 `/source-charset:utf-8 /execution-charset:.936`；
-   - 链接报 `LNK1104` 是旧 `MyStereoGui.exe` 仍在运行，先关窗口再编译。
-
----
-
-## 6. 下一步计划（按需选择，动手前先和用户确认）
-1. **硬件与标定改善（最契合当前传统算法路线）**
-   - 等支架可调后，将两相机总夹角从 `60°` 调至 **`28°~35°`**（光轴交于 `25~30 cm`），减小透视拉伸与遮挡盲区，传统 SGBM 完整度与边缘质量会显著提升；
-   - 换用哑光硬质打印棋盘格重拍 15~20 对覆盖四角与多倾角的标定图重新标定；
-   - 若后续需要稳定扫描纯白光滑无纹理小件，可优先考虑硬件加装微型**散斑纹理投射灯**（传统 SGBM 即可直接拉满，无 AI 脑补误差）。
-2. **传统匹配与工作台体验打磨（随时可做）**
-   - 进一步优化 SGBM/WLS 预处理与默认参数（如按需测试 Census / 局部对比度增强 CLAHE 对弱纹理边缘的帮助、调整默认置信度阈值）；
-   - 相机预览窗增加「一键拍照并直接匹配」；
-   - 视需要决定是否将稳定的 `feat/calib-workflow` 合并回 `main`（必须经用户明确同意）。
-3. **远期备选（用户当前暂不考虑）**
-   - 深度学习立体匹配（如 ONNX Runtime + DirectML 跑 RTX 3060）仅作远期备选，除非用户后续主动提出再评估。
+## 5. 下一步计划（在 `feat/patchmatch-stereo` 分支推进，动手前先和用户确认设计）
+1. **将 PatchMatch Stereo 作为独立匹配后端接入 `StereoCore`**：
+   - 在 `MatcherParams` 增加通用匹配算法枚举（如 `SGBM` / `PatchMatch`，保留 SGBM 零回归）；
+   - 新建 `StereoCore/PatchMatchMatcher.{h,cpp}`（纯 C++20 + OpenCV，OpenMP 多核并行，保持精简清晰）：
+     - 像素模型：连续倾斜平面 $(a, b, c)$ 对应 $d(u, v) = a u + b v + c$，支持任意负视差范围 `[minDisp, minDisp + numDisp)`（直接复用 `estimateDisparityWindow` 粗搜结果或 SGBM 初始视差做种子引导，抑制周期网格错格！）；
+     - 匹配代价：局部归一化灰度 / 颜色 + 梯度（支持自适应权重窗口，且窗口内每个点按斜平面双线性采样右图）；
+     - 3 轮红黑/扫描线空间传播 + 视角传播 + 逐轮衰减的平面随机微调 + 左右一致性检验 + 已有保边针孔修补；
+     - 在激光 ROI 命中时同样只在 `rowBand` / `laserMask` 内计算，大幅提速。
+   - 在 `MyStereoGui` 主界面提供算法下拉/切换，方便一键对比 **SGBM vs PatchMatch Stereo** 在 `pair 1`（耳机盒）、`pair 4`（揉纸）和 `demo_data` 上的点云质量与耗时；
+   - 在 `MyStereoTest/main.cpp` 增加 PatchMatch 斜面合成图精度自检（验证亚像素斜平面恢复误差）与 CLI `--patchmatch` 开关。
+2. **硬件侧长远改进（配合软件同步受益）**：
+   - 换用非周期 **DOE 随机散斑片** + 后续将支架夹角调小至 `28°~35°`。
