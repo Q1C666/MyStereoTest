@@ -287,6 +287,9 @@ int main(int argc, char** argv) {
         if (arg == "--patchmatch") {
             hasAlgoFlag = true;
             algoFlagValue = StereoAlgorithm::PatchMatch;
+        } else if (arg == "--hybrid") {
+            hasAlgoFlag = true;
+            algoFlagValue = StereoAlgorithm::Hybrid;
         } else if (arg == "--sgbm") {
             hasAlgoFlag = true;
             algoFlagValue = StereoAlgorithm::SGBM;
@@ -364,9 +367,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const char* modeLabel = (frame.stereo.usedAlgorithm == StereoAlgorithm::PatchMatch)
-        ? "PatchMatch Stereo"
-        : (frame.stereo.usedWls ? "SGBM + WLS 滤波" : "SGBM");
+    const char* modeLabel = (frame.stereo.usedAlgorithm == StereoAlgorithm::Hybrid)
+        ? "Hybrid (SGBM + PatchMatch)"
+        : (frame.stereo.usedAlgorithm == StereoAlgorithm::PatchMatch
+               ? "PatchMatch Stereo"
+               : (frame.stereo.usedWls ? "SGBM + WLS 滤波" : "SGBM"));
     std::cout << std::fixed << std::setprecision(2)
               << "========== 双目视觉命令行回归 ==========\n"
               << "  OpenCV   : " << cv::getVersionString() << "\n"

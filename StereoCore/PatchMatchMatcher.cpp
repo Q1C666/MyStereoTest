@@ -181,7 +181,63 @@ inline void clampSlope(float& a, float& b, bool isLeft) {
     b = std::clamp(b, -kMaxSlopeY, kMaxSlopeY);
 }
 
-// 在单个尺度上运行双视角红黑 PatchMatch 迭代（支持上层平面引导与左右对称粗搜种子）
+// 将左图视差种子按 Z-buffer（前景大视差优先）投影到右图，并修补取整造成的 1px 离散空隙
+cv::Mat projectSeedLeftToRight(const cv::Mat& seedL, float invalidSeedThresh, bool fill1pxGaps) {
+    cv::Mat seedR(seedL.size(), CV_32FC1, cv::Scalar(invalidSeedThresh - 10.0f));
+    for (int sr = 0; sr < seedL.rows; ++sr) {
+        const float* sRow = seedL.ptr<float>(sr);
+        float* rRow = seedR.ptr<float>(sr);
+        for (int sc = 0; sc < seedL.cols; ++sc) {
+            const float d = sRow[sc];
+            if (d <= invalidSeedThresh) continue;
+            const int rc = static_cast<int>(std::lround(static_cast<float>(sc) - d));
+            if (rc >= 0 && rc < seedL.cols &&
+                (rRow[rc] <= invalidSeedThresh || d > rRow[rc])) {
+                rRow[rc] = d;
+            }
+        }
+        if (fill1pxGaps) {
+            for (int c = 1; c < seedL.cols - 1; ++c) {
+                if (rRow[c] <= invalidSeedThresh &&
+                    rRow[c - 1] > invalidSeedThresh && rRow[c + 1] > invalidSeedThresh &&
+                    std::abs(rRow[c - 1] - rRow[c + 1]) <= 2.5f) {
+                    rRow[c] = 0.5f * (rRow[c - 1] + rRow[c + 1]);
+                }
+            }
+        }
+    }
+    return seedR;
+}
+
+// 从稠密视差种子邻域估计初始局部斜率 (a, b)，避免在台阶边跨断层求导
+void estimateSeedSlope(const cv::Mat& seed,
+                       int r,
+                       int c,
+                       float invalidSeedThresh,
+                       bool isLeft,
+                       float& outA,
+                       float& outB) {
+    outA = 0.0f;
+    outB = 0.0f;
+    const int k = 2;
+    if (c >= k && c + k < seed.cols) {
+        const float dl = seed.at<float>(r, c - k);
+        const float dr = seed.at<float>(r, c + k);
+        if (dl > invalidSeedThresh && dr > invalidSeedThresh && std::abs(dr - dl) <= 3.5f) {
+            outA = (dr - dl) / static_cast<float>(2 * k);
+        }
+    }
+    if (r >= k && r + k < seed.rows) {
+        const float du = seed.at<float>(r - k, c);
+        const float dd = seed.at<float>(r + k, c);
+        if (du > invalidSeedThresh && dd > invalidSeedThresh && std::abs(dd - du) <= 3.5f) {
+            outB = (dd - du) / static_cast<float>(2 * k);
+        }
+    }
+    clampSlope(outA, outB, isLeft);
+}
+
+// 在单个尺度上运行双视角红黑 PatchMatch 迭代（支持上层平面引导与左右对称粗搜/全分辨率种子）
 void runLevel(const ViewFeatures& featL,
               const ViewFeatures& featR,
               float minDisp,
@@ -196,6 +252,7 @@ void runLevel(const ViewFeatures& featL,
               const std::vector<Plane>* initPlanesR,
               const cv::Mat& seedDispCoarse,
               float invalidSeedThresh,
+              bool denseFineSeed,
               std::vector<Plane>& planesL,
               std::vector<Plane>& planesR) {
     const int rows = featL.gray.rows;
@@ -210,23 +267,10 @@ void runLevel(const ViewFeatures& featL,
     const float seedScaleY = hasSeed ? (static_cast<float>(rows) / static_cast<float>(seedDispCoarse.rows)) : 1.0f;
     const float dispSpan = std::max(1.0f, maxDisp - minDisp);
 
-    // 将左图 1/4 粗搜视差按 Z-buffer（近处大视差优先）投影一份给右图，消除左右起手不对称
+    // 将左图视差种子投影一份给右图，消除左右起手不对称
     cv::Mat seedDispRight;
-    if (hasSeed && !initPlanesR) {
-        seedDispRight = cv::Mat(seedDispCoarse.size(), CV_32FC1, cv::Scalar(invalidSeedThresh - 10.0f));
-        for (int sr = 0; sr < seedDispCoarse.rows; ++sr) {
-            const float* sRow = seedDispCoarse.ptr<float>(sr);
-            float* rRow = seedDispRight.ptr<float>(sr);
-            for (int sc = 0; sc < seedDispCoarse.cols; ++sc) {
-                const float d = sRow[sc];
-                if (d <= invalidSeedThresh) continue;
-                const int rc = static_cast<int>(std::lround(static_cast<float>(sc) - d));
-                if (rc >= 0 && rc < seedDispCoarse.cols &&
-                    (rRow[rc] <= invalidSeedThresh || d > rRow[rc])) {
-                    rRow[rc] = d;
-                }
-            }
-        }
+    if (hasSeed && (!initPlanesR || denseFineSeed)) {
+        seedDispRight = projectSeedLeftToRight(seedDispCoarse, invalidSeedThresh, denseFineSeed);
     }
 
     auto initView = [&](bool isLeft) {
@@ -252,14 +296,30 @@ void runLevel(const ViewFeatures& featL,
                     uint32_t rng = makeSeed(r, c, isLeft ? 11 : 29);
                     Plane p;
                     if (initFromPrev) {
-                        // 细层：直接继承粗层上采样斜平面
+                        // 细层：继承粗层上采样斜平面
                         p = (*initFromPrev)[static_cast<size_t>(r) * cols + c];
                         p.d = std::clamp(p.d, minDisp, maxDisp);
                         clampSlope(p.a, p.b, isLeft);
                         p.cost = evalPlaneCost(r, c, p.d, p.a, p.b, radius, step, dirSign, src, dst);
 
+                        // 混合模式双源择优：若全分辨率 SGBM 有效，仅当粗层斜平面代价显著更低时才推翻 SGBM，
+                        // 从而在纯色/弱纹理平局区保持左右一致，在斜面/错配区由斜平面胜出
+                        bool anchoredBySeed = false;
+                        if (denseFineSeed && seedRow) {
+                            const float sd = seedRow[c];
+                            if (sd > invalidSeedThresh && sd >= minDisp && sd <= maxDisp) {
+                                float sa = 0.0f, sb = 0.0f;
+                                estimateSeedSlope(viewSeed, r, c, invalidSeedThresh, isLeft, sa, sb);
+                                const float sc = evalPlaneCost(r, c, sd, sa, sb, radius, step, dirSign, src, dst);
+                                if (sc <= p.cost + 0.15f) {
+                                    p = {sd, sa, sb, sc};
+                                    anchoredBySeed = true;
+                                }
+                            }
+                        }
+
                         // 每 4 个像素额外探测一次随机平面，防止粗层局部误区锁死
-                        if (((r + c) & 3) == 0) {
+                        if (!anchoredBySeed && ((r + c) & 3) == 0) {
                             const float rd = minDisp + randUnit(rng) * dispSpan;
                             const float ra = randSigned(rng) * 0.45f;
                             const float rb = randSigned(rng) * 0.45f;
@@ -269,7 +329,7 @@ void runLevel(const ViewFeatures& featL,
                             }
                         }
                     } else {
-                        // 粗层：左右对称混入 1/4 粗搜种子 + 随机探索，兼顾防网格错格与斜坡发现
+                        // 粗层：左右对称混入粗搜/全分辨率种子 + 随机探索，兼顾防网格错格与斜坡发现
                         bool usedSeed = false;
                         if (seedRow && ((r + c) & 1) == 0) {
                             const int sc = std::clamp(static_cast<int>(c / seedScaleX), 0, viewSeed.cols - 1);
@@ -316,6 +376,9 @@ void runLevel(const ViewFeatures& featL,
     const int (*offsets)[2] = initPlanesL ? kFineOffsets : kCoarseOffsets;
     const int numOffsets    = initPlanesL ? 12 : 16;
 
+    // 混合模式下要求候选平面严格优于当前代价一个极小容差，防止纯色无纹理区随机平局破坏左右一致的 SGBM 初值
+    const float improveEps = denseFineSeed ? 0.02f : 0.0f;
+
     const float initDeltaD = initPlanesL ? std::max(4.0f, dispSpan * 0.08f) : (dispSpan * 0.45f);
     const float initDeltaS = initPlanesL ? 0.40f : 0.60f;
     const int refineSteps  = initPlanesL ? 4 : 5;
@@ -356,7 +419,7 @@ void runLevel(const ViewFeatures& featL,
 
                                 const float candCost = evalPlaneCost(
                                     r, c, candD, nb.a, nb.b, radius, step, dirSign, src, dst);
-                                if (candCost < cur.cost) {
+                                if (candCost + improveEps < cur.cost) {
                                     cur = {candD, nb.a, nb.b, candCost};
                                 }
                             }
@@ -373,7 +436,7 @@ void runLevel(const ViewFeatures& featL,
 
                                 const float candCost = evalPlaneCost(
                                     r, c, candD, candA, candB, radius, step, dirSign, src, dst);
-                                if (candCost < cur.cost) {
+                                if (candCost + improveEps < cur.cost) {
                                     cur = {candD, candA, candB, candCost};
                                 }
                                 dRange *= 0.5f;
@@ -431,7 +494,7 @@ void runLevel(const ViewFeatures& featL,
                         Plane& dp = dstPlanes[static_cast<size_t>(r) * cols + xDst];
                         const float candCost = evalPlaneCost(
                             r, xDst, candD, dstA, dstB, radius, step, dstDirSign, dstSrcFeat, dstRefFeat);
-                        if (candCost < dp.cost) {
+                        if (candCost + improveEps < dp.cost) {
                             dp = {candD, dstA, dstB, candCost};
                         }
                     }
@@ -489,7 +552,8 @@ void PatchMatchMatcher::compute(const cv::Mat& bgrL,
                                 const cv::Mat& seedDispCoarse,
                                 float invalidSeedThresh,
                                 const cv::Mat& roiMaskL,
-                                bool smoothGuide) {
+                                bool smoothGuide,
+                                bool denseFullSeed) {
     const int rows = normGrayL.rows;
     const int cols = normGrayL.cols;
     outDisp = cv::Mat(rows, cols, CV_32FC1, cv::Scalar(static_cast<float>(minDisp)));
@@ -547,7 +611,7 @@ void PatchMatchMatcher::compute(const cv::Mat& bgrL,
                  4, 2, 3,
                  cMaskL, cColR0, cColR1,
                  nullptr, nullptr,
-                 seedDispCoarse, invalidSeedThresh,
+                 seedDispCoarse, invalidSeedThresh, false,
                  coarseL, coarseR);
 
         initL = upsamplePlanes(coarseL, cSize.height, cSize.width, rows, cols);
@@ -558,15 +622,19 @@ void PatchMatchMatcher::compute(const cv::Mat& bgrL,
     featL.build(bgrL, normGrayL, smoothGuide);
     featR.build(bgrR, normGrayR, smoothGuide);
 
+    const bool useDenseFine = denseFullSeed && !seedDispCoarse.empty() &&
+                              seedDispCoarse.size() == normGrayL.size();
+    const int fineIters = useDenseFine ? 2 : 3;
+
     std::vector<Plane> planesL, planesR;
     runLevel(featL, featR,
              fMinDisp, fMaxDisp,
-             6, 2, 3,
+             6, 2, fineIters,
              activeMaskL, colR0, colR1,
              useCoarseLevel ? &initL : nullptr,
              useCoarseLevel ? &initR : nullptr,
-             useCoarseLevel ? cv::Mat() : seedDispCoarse,
-             invalidSeedThresh,
+             (useDenseFine || !useCoarseLevel) ? seedDispCoarse : cv::Mat(),
+             invalidSeedThresh, useDenseFine,
              planesL, planesR);
 
     // 严格左右一致性检验（LR-Check）：剔除物体边缘的单目遮挡盲区与错配，宁缺毋滥

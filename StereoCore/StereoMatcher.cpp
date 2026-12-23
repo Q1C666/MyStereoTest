@@ -335,7 +335,7 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
         return;
     }
 
-    // 用 10%~90% 分位抑制弱纹理粗搜尾部的离群噪点，并以中位数为中心定窗
+    // 用 10%~90% 分位抑制弱纹理/反光粗搜尾部的离群噪点
     const size_t iLow  = validDisps.size() * 10 / 100;
     const size_t iMid  = validDisps.size() / 2;
     const size_t iHigh = validDisps.size() * 90 / 100;
@@ -346,7 +346,8 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
     std::nth_element(validDisps.begin() + iMid + 1, validDisps.begin() + iHigh, validDisps.end());
     const float dHigh = validDisps[iHigh];
 
-    const int safeMaxNum = std::min(384, maxFullNum);
+    // 高分辨率裁带时允许视差上限适度放宽至 448，同时保持严格小于图像宽度
+    const int safeMaxNum = std::min((!roiMask.empty() && grayL.cols > 1600) ? 448 : 384, maxFullNum);
 
     if (autoNumDisp) {
         if (!isConvergent && dHigh <= static_cast<float>(safeMaxNum - 48)) {
@@ -355,21 +356,25 @@ void StereoMatcher::estimateDisparityWindow(const cv::Mat& grayL,
             const int needNum = static_cast<int>(std::ceil((dHigh + 48.0f) / 16.0f)) * 16;
             outNumDisp = std::clamp(needNum, std::min(128, safeMaxNum), safeMaxNum);
         } else {
-            const float halfSpan = std::max(dMid - dLow, dHigh - dMid);
-            const float paddedSpan = halfSpan * 2.4f + 64.0f;
-            const int rawNum = static_cast<int>(std::ceil(paddedSpan / 16.0f)) * 16;
+            // 按 [dLow, dHigh] 真实非对称区间居中定窗，避免小前景偏在一侧时对称倍增把搜索框撑爆
+            const float span = std::max(0.0f, dHigh - dLow);
+            const float margin = std::max(48.0f, span * 0.35f);
+            const float lo = dLow - margin;
+            const float hi = dHigh + margin;
+            const float center = 0.5f * (lo + hi);
+            const int rawNum = static_cast<int>(std::ceil((hi - lo) / 16.0f)) * 16;
             outNumDisp = std::clamp(rawNum, std::min(128, safeMaxNum), safeMaxNum);
 
-            int rawMin = static_cast<int>(std::floor((dMid - outNumDisp * 0.5f) / 16.0f)) * 16;
+            int rawMin = static_cast<int>(std::floor((center - outNumDisp * 0.5f) / 16.0f)) * 16;
             if (!isConvergent) {
                 rawMin = std::max(0, rawMin);
             }
-            outMinDisp = std::clamp(rawMin, -1024, 1024);
+            outMinDisp = std::clamp(rawMin, -1536, 1536);
         }
     } else {
         outNumDisp = std::min(manualNumDisp, maxFullNum);
         const int rawMin = static_cast<int>(std::floor((dMid - outNumDisp * 0.5f) / 16.0f)) * 16;
-        outMinDisp = isConvergent ? std::clamp(rawMin, -1024, 1024) : 0;
+        outMinDisp = isConvergent ? std::clamp(rawMin, -1536, 1536) : 0;
     }
 }
 
@@ -418,6 +423,7 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
     }
 
     const bool usePatchMatch = (safeParams.algorithm == StereoAlgorithm::PatchMatch);
+    const bool useHybrid     = (safeParams.algorithm == StereoAlgorithm::Hybrid);
 
     int minDisp = 0;
     int numDisp = safeParams.numDisp;
@@ -434,7 +440,7 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
 
     StereoResult result;
     result.usedAlgorithm = safeParams.algorithm;
-    result.usedWls = (!usePatchMatch && safeParams.useWlsFilter);
+    result.usedWls = (!usePatchMatch && !useHybrid && safeParams.useWlsFilter);
     result.usedMinDisp = minDisp;
     result.usedNumDisp = numDisp;
     if (useLaserRoi) {
@@ -443,14 +449,28 @@ StereoResult StereoMatcher::compute(const cv::Mat& smallL,
 
     cv::Mat bandDisp;
     cv::Mat validMask = cv::Mat::zeros(smallL.size(), CV_8UC1);
-    if (usePatchMatch) {
+    if (usePatchMatch || useHybrid) {
+        cv::Mat seedDisp = coarseDisp;
+        float seedInvalid = coarseInvalid;
+        if (useHybrid) {
+            // 混合模式：先跑全分辨率 SGBM（内置 disp12=1 左右检验）稳住弱纹理与规则网格，再交 PatchMatch 精修斜面与补洞
+            MatcherParams sgbmParams = safeParams;
+            sgbmParams.algorithm = StereoAlgorithm::SGBM;
+            sgbmParams.useWlsFilter = false;
+            ensureMatchers(sgbmParams, minDisp, numDisp);
+            cv::Mat disp16s;
+            leftMatcher_->compute(bandGrayL, bandGrayR, disp16s);
+            disp16s.convertTo(seedDisp, CV_32FC1, 1.0 / 16.0);
+            seedInvalid = static_cast<float>(minDisp) + 0.5f;
+        }
         cv::Mat bandValid;
         PatchMatchMatcher::compute(
             bandSmallL, smallR(rowBand), bandGrayL, bandGrayR,
             minDisp, numDisp, bandDisp, bandValid,
-            coarseDisp, coarseInvalid,
+            seedDisp, seedInvalid,
             bandMask,
-            useLaserRoi);
+            useLaserRoi,
+            useHybrid);
         result.disparity = cv::Mat(smallL.size(), CV_32FC1, cv::Scalar(static_cast<float>(minDisp)));
         bandDisp.copyTo(result.disparity(rowBand));
         bandValid.copyTo(validMask(rowBand));

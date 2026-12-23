@@ -103,9 +103,13 @@ bool AppConfig::loadFromFile(const std::string& path) {
 
         int algoVal = static_cast<int>(matcher.algorithm);
         readIfPresent(storage, "stereoAlgorithm", algoVal);
-        matcher.algorithm = (algoVal == static_cast<int>(StereoAlgorithm::PatchMatch))
-            ? StereoAlgorithm::PatchMatch
-            : StereoAlgorithm::SGBM;
+        if (algoVal == static_cast<int>(StereoAlgorithm::PatchMatch)) {
+            matcher.algorithm = StereoAlgorithm::PatchMatch;
+        } else if (algoVal == static_cast<int>(StereoAlgorithm::Hybrid)) {
+            matcher.algorithm = StereoAlgorithm::Hybrid;
+        } else {
+            matcher.algorithm = StereoAlgorithm::SGBM;
+        }
         readBoolIfPresent(storage, "autoNumDisp", matcher.autoNumDisp);
         readIfPresent(storage, "numDisp", matcher.numDisp);
         readIfPresent(storage, "blockSize", matcher.blockSize);

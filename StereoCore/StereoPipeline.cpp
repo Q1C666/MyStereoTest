@@ -97,12 +97,33 @@ bool StereoPipeline::processPair(const cv::Mat& rawL,
     }
 
     const int safeProcWidth = std::max(192, cfg.procWidth);
-    const double scale = static_cast<double>(safeProcWidth) / static_cast<double>(rectL.cols);
+    double scale = static_cast<double>(safeProcWidth) / static_cast<double>(rectL.cols);
 
     cv::Mat smallL, smallR;
     const int interp = (scale < 1.0) ? cv::INTER_AREA : cv::INTER_LINEAR;
     cv::resize(rectL, smallL, cv::Size(), scale, scale, interp);
-    cv::resize(rectR, smallR, cv::Size(), scale, scale, interp);
+
+    // 若开启激光区裁切且有效区因大夹角黑边被压得过小，自动利用高分原图提升等效分辨率（整图宽封顶 1760 兼顾清晰度与耗时）
+    if (cfg.matcher.autoLaserRoi && rectL.cols > safeProcWidth) {
+        cv::Mat probeMask;
+        cv::Rect probeRect;
+        if (StereoMatcher::detectGreenLaserRoi(smallL, probeMask, probeRect) &&
+            probeRect.width > 0 && probeRect.width < static_cast<int>(safeProcWidth * 0.42)) {
+            const double targetRoiW = static_cast<double>(safeProcWidth) * 0.43;
+            const int boostedW = std::min({
+                rectL.cols,
+                1760,
+                static_cast<int>(std::lround(safeProcWidth * (targetRoiW / probeRect.width)))
+            });
+            if (boostedW > safeProcWidth + 64) {
+                scale = static_cast<double>(boostedW) / static_cast<double>(rectL.cols);
+                const int boostInterp = (scale < 1.0) ? cv::INTER_AREA : cv::INTER_LINEAR;
+                cv::resize(rectL, smallL, cv::Size(), scale, scale, boostInterp);
+            }
+        }
+    }
+    const int interpR = (scale < 1.0) ? cv::INTER_AREA : cv::INTER_LINEAR;
+    cv::resize(rectR, smallR, cv::Size(), scale, scale, interpR);
 
     out.calib          = cachedCalib_;
     out.stereo         = matcher_.compute(smallL, smallR, cachedCalib_, scale, cfg.matcher);

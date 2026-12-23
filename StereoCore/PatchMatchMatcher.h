@@ -19,6 +19,7 @@ public:
     // invalidSeedThresh : seedDispCoarse 中 <= 此值的像素视为无粗引导
     // roiMaskL          : 可选左图有效计算区（CV_8UC1，非空时跳过无关背景提速）
     // smoothGuide       : 主动光高频条纹场景平滑 ASW 引导图，避免把投射条纹当物体边界
+    // denseFullSeed     : true 表示 seedDispCoarse 为全分辨率高质量初值（如 SGBM），在细层参与双源择优
     static void compute(const cv::Mat& bgrL,
                         const cv::Mat& bgrR,
                         const cv::Mat& normGrayL,
@@ -30,5 +31,6 @@ public:
                         const cv::Mat& seedDispCoarse = cv::Mat(),
                         float invalidSeedThresh = -1e8f,
                         const cv::Mat& roiMaskL = cv::Mat(),
-                        bool smoothGuide = false);
+                        bool smoothGuide = false,
+                        bool denseFullSeed = false);
 };

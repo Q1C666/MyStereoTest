@@ -12,7 +12,8 @@
 // 立体匹配算法后端
 enum class StereoAlgorithm {
     SGBM = 0,       // OpenCV StereoSGBM（默认，支持可选 WLS 滤波）
-    PatchMatch = 1  // 通用倾斜平面立体匹配（PatchMatch Stereo，自适应斜面/曲面与物体边界）
+    PatchMatch = 1, // 通用倾斜平面立体匹配（PatchMatch Stereo，自适应斜面/曲面与物体边界）
+    Hybrid = 2      // 混合模式：全分辨率 SGBM 全局打底 + PatchMatch 斜平面精修与补洞
 };
 
 // 立体匹配算法参数（后续扩展新算法可在此追加参数字段）
