@@ -22,9 +22,10 @@ MyStereoTest/
 ├── StereoCore/                    # 核心算法静态库（纯 C++20 + OpenCV，无界面/系统弹窗耦合）
 │   ├── AppConfig.{h,cpp}          # 参数结构体 + config.yml 读写 + 数据源路径与图片扫描工具
 │   ├── StereoCalibrator.{h,cpp}   # 单/双目标定、calib_*.yml 读写、平行/会聚自适应立体校正
-│   ├── StereoMatcher.{h,cpp}      # 全角度粗搜视差窗 + SGBM + WLS 滤波与置信度过滤 + reprojectImageTo3D
+│   ├── PatchMatchMatcher.{h,cpp}  # 通用两层粗到精倾斜平面立体匹配（OpenCV 多核并行 + LR-Check）
+│   ├── StereoMatcher.{h,cpp}      # 绿激光 ROI + 非对称粗搜定窗 + SGBM/PatchMatch/混合 + 针孔修补 + 3D 重建
 │   ├── StereoVisualizer.{h,cpp}   # 自适应色标/最大深度、applyColorMap、绿线图、边缘跳变过滤 savePly
-│   └── StereoPipeline.{h,cpp}     # 显式标定管理 + 纯内存匹配流水线 + 按需写盘导出
+│   └── StereoPipeline.{h,cpp}     # 显式标定管理 + 激光有效区高分补偿 + 纯内存流水线 + 按需写盘导出
 │
 ├── MyStereoGui/                   # Qt 6 桌面主软件（core/gui/widgets/opengl/openglwidgets + 海康 MVS SDK）
 │   ├── main.cpp                   # 应用入口与浅色主题样式表
@@ -53,16 +54,16 @@ AppConfig (默认值 / config.yml)
 StereoPipeline::processPair(rawL, rawR, cfg, pairName, out)
    ├─ 1. loadCalibration()     ──► 优先命中内存缓存，其次 out/calib_data.yml 或 calib_demo.yml
    ├─ 2. rectifyImagePair()    ──► 校验分辨率一致（含 Tx>0 自动对调），执行 cv::remap
-   ├─ 3. cv::resize()          ──► 按 cfg.procWidth 等比缩放，计算 scale
+   ├─ 3. cv::resize()          ──► 按 cfg.procWidth 等比缩放（命中窄激光 ROI 时自动高分补偿至 <=1760 px）
    ├─ 4. StereoMatcher::compute()
-   │      ├─ 1/4 缩图宽范围粗搜 ──► 全角度自动确定 [minDisp, numDisp]
-   │      ├─ SGBM (可选 ximgproc WLS 滤波 + 置信度过滤)
-   │      └─ cv::reprojectImageTo3D(Qscaled) ──► points3D (CV_32FC3) + depthMap (CV_32FC1)
-   └─ 5. StereoVisualizer      ──► depthColorBgr（自动/手动色标）与 dispColorBgr（纯内存返回）
+   │      ├─ 自动绿激光 ROI（可选）+ 局部对比度归一化 + 1/4 非对称紧致粗搜定窗
+   │      ├─ SGBM（可选 WLS）/ PatchMatch（倾斜平面）/ 混合（SGBM 打底 + PatchMatch 精修）
+   │      └─ 保边针孔修补 + cv::reprojectImageTo3D(Qscaled) ──► points3D (CV_32FC3) + depthMap (CV_32FC1)
+   └─ 5. StereoVisualizer      ──► depthColorBgr（自动/手动色标，激光区自动裁切）与 dispColorBgr（纯内存返回）
 ```
 
 - **Qt 界面**：标定与匹配严格分离——点击「双目标定」显式生成当前数据源的默认标定（`out/calib_data.yml` 或 `out/calib_demo.yml`），点击「运行双目匹配」只复用已加载的默认标定；点击「导出到 out/」时才写入 PNG 与 `cloud.ply`。
-- **命令行工具**：默认面向 `demo_data/` 跑完 `testPairIndex` 并导出结果，支持 `--dataset data|demo`、`--wls`、`--no-wls`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
+- **命令行工具**：默认面向 `demo_data/` 跑完 8 项自检与 `testPairIndex` 回归，支持 `--dataset data|demo`、`--sgbm`、`--patchmatch`、`--hybrid`、`--wls`、`--no-wls`、`--laser-roi`、`--no-laser-roi`、`--recalib`、`--pair <N>`、`--save-config`、`--no-export`。
 
 ---
 
