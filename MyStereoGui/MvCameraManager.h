@@ -61,6 +61,9 @@ struct MvCameraParams {
     bool hasBalanceWhite = false;
 };
 
+// 检测系统是否安装了海康 MVS 运行库（配合 /DELAYLOAD 支持无 MVS 电脑离线启动）
+bool isMvCameraRuntimeAvailable();
+
 // 枚举当前在线的 GigE 与 USB3 海康 MVS 相机（按序列号升序排列）
 bool enumerateMvDevices(std::vector<MvDeviceInfo>& outDevices, std::string& errorMsg);
 

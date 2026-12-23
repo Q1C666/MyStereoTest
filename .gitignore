@@ -48,6 +48,7 @@ qrc_*.cpp
 /data/
 /demo_data/
 /out/
+/dist/
 
 # OS junk
 Thumbs.db

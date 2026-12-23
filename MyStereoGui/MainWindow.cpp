@@ -8,6 +8,7 @@
 #include "CameraPreviewDialog.h"
 #include "ImagePreviewDialog.h"
 #include "ImageViewWidget.h"
+#include "MvCameraManager.h"
 #include "PointCloudWidget.h"
 #include "SettingsDialog.h"
 
@@ -1092,6 +1093,15 @@ void MainWindow::onShowRectDialogClicked() {
 }
 
 void MainWindow::onShowCameraDialogClicked() {
+    if (!isMvCameraRuntimeAvailable()) {
+        QMessageBox::information(
+            this,
+            QStringLiteral(u"未检测到海康 MVS 运行库"),
+            QStringLiteral(u"当前电脑未安装海康 MVS 运行库（MvCameraControl.dll），暂无法连接实体相机。\n\n"
+                           u"离线双目标定、立体匹配、测距与 3D 点云预览均可正常使用；\n"
+                           u"后续需要连接海康双目工业相机时，安装海康官方 MVS 客户端并重启软件即可。"));
+        return;
+    }
     if (!cameraDialog_) {
         cameraDialog_ = new CameraPreviewDialog(cfg_, this);
         connect(cameraDialog_, &CameraPreviewDialog::cameraConfigChanged,

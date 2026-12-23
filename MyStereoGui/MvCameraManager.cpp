@@ -4,6 +4,14 @@
 
 #include "MvCameraManager.h"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #pragma warning(disable : 26439 26495 6294 6201)
 #include <opencv2/imgproc.hpp>
 
@@ -18,6 +26,10 @@ namespace {
 class MvsSdkGuard {
 public:
     static bool ensureInitialized(std::string& errorMsg) {
+        if (!isMvCameraRuntimeAvailable()) {
+            errorMsg = "未检测到海康 MVS 运行库 (MvCameraControl.dll)，请先安装海康官方 MVS 客户端";
+            return false;
+        }
         static MvsSdkGuard instance;
         if (!instance.ok_) {
             char buf[64];
@@ -74,6 +86,18 @@ std::string formatMvError(const char* action, int ret) {
 }
 
 }  // namespace
+
+bool isMvCameraRuntimeAvailable() {
+    static const bool kAvailable = []() {
+        HMODULE mod = LoadLibraryW(L"MvCameraControl.dll");
+        if (mod) {
+            FreeLibrary(mod);
+            return true;
+        }
+        return false;
+    }();
+    return kAvailable;
+}
 
 std::string MvDeviceInfo::displayLabel() const {
     std::string label = modelName.empty() ? "Hikrobot Camera" : modelName;
