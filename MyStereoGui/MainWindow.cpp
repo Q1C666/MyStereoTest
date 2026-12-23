@@ -80,8 +80,8 @@ void MainWindow::setupUi() {
     sidePanel->setObjectName(QStringLiteral(u"sidePanel"));
     sidePanel->setFixedWidth(282);
     auto* sideV = new QVBoxLayout(sidePanel);
-    sideV->setContentsMargins(14, 14, 14, 12);
-    sideV->setSpacing(9);
+    sideV->setContentsMargins(14, 12, 14, 10);
+    sideV->setSpacing(6);
 
     auto makeSpin = [&](int minVal, int maxVal, int step, QWidget* parent) {
         auto* sp = new QSpinBox(parent);
@@ -167,7 +167,7 @@ void MainWindow::setupUi() {
 
         pairThumbLabel_ = new QLabel(QStringLiteral(u"当前目录暂无测试图"), sidePanel);
         pairThumbLabel_->setAlignment(Qt::AlignCenter);
-        pairThumbLabel_->setFixedHeight(114);
+        pairThumbLabel_->setFixedHeight(96);
         pairThumbLabel_->setStyleSheet(QStringLiteral(
             u"background-color: #F9FAFB; color: #9CA3AF; border: 1px solid #E5E7EB;"
             u"border-radius: 6px; font-size: 11.5px;"));
@@ -244,7 +244,7 @@ void MainWindow::setupUi() {
         auto makeMetricTile = [&](const QString& title, const QString& color, QLabel*& valOut) {
             auto* tile = new QFrame(sidePanel);
             tile->setStyleSheet(QStringLiteral(
-                u"QFrame { background-color: #F9FAFB; border: 1px solid #ECEEF2; border-radius: 6px; }"));
+                u".QFrame { background-color: #F9FAFB; border: 1px solid #ECEEF2; border-radius: 6px; }"));
             auto* v = new QVBoxLayout(tile);
             v->setContentsMargins(8, 5, 8, 5);
             v->setSpacing(1);
@@ -527,7 +527,7 @@ void MainWindow::updatePairPreview() {
     const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
     const QSize boxPx(
         static_cast<int>(std::lround(248 * dpr)),
-        static_cast<int>(std::lround(108 * dpr)));
+        static_cast<int>(std::lround(std::max(60, pairThumbLabel_->height() - 6) * dpr)));
     if (origSize.isValid()) {
         reader.setScaledSize(origSize.scaled(boxPx, Qt::KeepAspectRatio));
     }
